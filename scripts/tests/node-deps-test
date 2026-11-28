@@ -27,7 +27,8 @@ echo "node-deps-test"
 if ! command -v node >/dev/null 2>&1; then
   current="the Node lane's dependency install"
   skip "node is not installed"
-  exit 0
+  report
+  exit $?
 fi
 
 # A Node package with every script the gate runs, and an npm that logs each call
