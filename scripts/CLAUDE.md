@@ -22,6 +22,8 @@ Keep scripts in one directory regardless of caller. Read the script or suite hea
   The setup action and `security.yml`'s cargo audit report a missing `rustup`. Check versions first when CI and local results differ. Pre-commit pins its tools by `rev`.
   The Go audit reads the local standard library and names the release that clears a finding.
   Pin versions in repositories that use the language, not in the shared payload: Dependabot cannot maintain those toolchain pins.
+- **Node dependencies:** Node adapters call `node_install_deps` after `has_npm_script`: with a root `package-lock.json` and no `node_modules` it runs `npm ci` once per run, never on a stale lockfile (`npm ci` deletes `node_modules`, which a concurrent run may be using).
+  A failed install is remembered and fails each Node adapter with its status; no npm stays `unavailable`. `tests/node-deps-test` covers it.
 - **Adapters:** Capture exit status as well as output. Leave missing adapters absent so the probe reports `absent` and dispatch reports `unavailable`.
   An expected check that is unavailable fails the run. See the `libs/detect.sh` header for translation of nonzero statuses that do not indicate real failures.
 - **Result output:** `summarize` parses `libs/result.sh`'s layout. Keep `tally` as the exit status.
