@@ -172,6 +172,20 @@ repos:
         pass_filenames: false
         stages: [post-checkout, post-merge]
 
+      # The gate's pytest sandbox fails a test that writes outside its
+      # tmp_path, but sees only the test's own process: a child process writing
+      # a hard-coded path gets through. This covers that case for every author,
+      # rejecting a fixed absolute or `~` path that reaches the filesystem, and
+      # Path.home() or expanduser, in test files. The script's header lists the
+      # allowed system paths and the per-line waiver. Stdlib only, so it needs
+      # no environment of its own.
+      - id: sandbox-literal-paths
+        name: reject fixed filesystem paths in pytest test files
+        entry: python3 scripts/libs/sandbox_literal_paths.py
+        language: system
+        files: (^|/)(test_[^/]*|[^/]*_test|conftest)\.py$
+        exclude: (^|/)vendor/
+
   # The only static analysis the shell scripts in scripts/ get. Every one there
   # is extensionless, so pre-commit recognizes it as shell by reading its
   # shebang, which it only does for files that are executable. The two shebang

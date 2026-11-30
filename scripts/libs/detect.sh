@@ -527,17 +527,41 @@ _capability_test_node() { has_npm_script test || return "$NO_RUNNER"; node_insta
 # script, a Gradle source set, a SwiftPM Tests directory, a Cargo test target,
 # a CMake add_test() -- so that declaration is what leaves the tier out, and a
 # second exclusion here would be a rule with nothing to apply to.
+#
+# The suite runs in parallel (pytest-xdist), in an order shuffled from a seed
+# picked here (pytest-randomly), inside the sandbox plugin beside this file,
+# pytest_sandbox.py, which fails a test that writes outside its own tmp_path.
+# Each catches a test that passes alone and fails beside another, and the seed
+# goes into the Result row so a failing order can be replayed with
+# `--randomly-seed=<n>`. A repository missing either plugin fails rather than
+# running serially: a serial pass would hide exactly what the gate is asking.
+# The tests the sandbox lets through, marked shared_state, are listed in the
+# row as well.
 _capability_test_python() {
-  local status=0 dir
+  local status=0 dir seed listing shared
   local -a ignore=()
+  command -v uv >/dev/null 2>&1 || return "$NO_RUNNER"
+  uv run --quiet pytest --version >/dev/null 2>&1 || return "$NO_RUNNER"
+  if ! uv run --quiet python -c 'import xdist, pytest_randomly' >/dev/null 2>&1; then
+    capability_detail="add pytest-xdist and pytest-randomly to the dev dependencies"
+    echo "pytest-xdist or pytest-randomly is not installed: $capability_detail."
+    return 1
+  fi
   while IFS= read -r dir; do
     [[ -n "$dir" ]] || continue
     ignore+=(--ignore="$dir")
   done < <(integration_dirs)
 
+  seed=$(( RANDOM * 32768 + RANDOM ))
+  mkdir -p tmp && listing="$(mktemp tmp/pytest-shared-state.XXXXXX)" || return 1
   # A relative --ignore-glob is anchored at the working directory, so
   # '*/vendor/*' alone misses the root's vendor/.
-  uv_run pytest --ignore-glob='vendor/*' --ignore-glob='*/vendor/*' ${ignore[@]+"${ignore[@]}"} || status=$?
+  PYTHONPATH="$PWD/scripts/libs${PYTHONPATH:+:$PYTHONPATH}" PYTEST_SANDBOX_SHARED_STATE="$PWD/$listing" \
+    uv run pytest -n auto --dist worksteal -p pytest_sandbox --randomly-seed="$seed" \
+    --ignore-glob='vendor/*' --ignore-glob='*/vendor/*' ${ignore[@]+"${ignore[@]}"} || status=$?
+  shared="$(paste -sd, "$listing" 2>/dev/null)"
+  rm -f "$listing"
+  capability_detail="seed $seed${shared:+; shared_state: ${shared//,/, }}"
   if (( status == 5 )); then
     echo "pytest collected no tests."
     return 0
@@ -1250,7 +1274,7 @@ _in_list() {
 }
 
 _language_capabilities_run() {
-  local dry_run="" selected="" cap lang function status start cap_start ran
+  local dry_run="" selected="" cap lang function status start cap_start ran capability_detail
   local unavailable=0
   local -a capabilities=() languages=()
 
@@ -1309,6 +1333,10 @@ _language_capabilities_run() {
       # agent harness is never, with no output to diagnose from. `run` is the
       # one capability that starts the unit's own program in the foreground, so
       # it is the one that keeps the stdin it was given.
+      #
+      # An adapter may set capability_detail to say more in its row than the
+      # language: the Python test step's seed, or the fix for a missing plugin.
+      capability_detail=""
       status=0
       start=$SECONDS
       if [[ "$cap" == run ]]; then
@@ -1321,12 +1349,12 @@ _language_capabilities_run() {
         { printf '%s/%s %ss\n' "$cap" "$lang" "$((SECONDS - start))" >> "$CHECK_TIMING_FILE"; } 2>/dev/null || true
       fi
       case "$status" in
-        0) result "$cap" pass "$lang" ;;
+        0) result "$cap" pass "$lang${capability_detail:+ ($capability_detail)}" ;;
         "$NO_RUNNER")
           result "$cap" unavailable "$lang"
           unavailable=1
           ;;
-        *) result "$cap" FAIL "$lang (exit $status)" ;;
+        *) result "$cap" FAIL "$lang (exit $status${capability_detail:+; $capability_detail})" ;;
       esac
     done
     if [[ -n "$ran" ]]; then

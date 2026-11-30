@@ -880,6 +880,62 @@ else
   fail "the gate's pytest run does not ignore vendor/: $(cat "$work/pytest-args" 2>/dev/null)"
 fi
 
+# The parallel-safety contract: every run is spread across workers, shuffled
+# from a seed the row reports, and loads the sandbox from scripts/libs/.
+fixture "the gate's pytest run is parallel, shuffled and sandboxed"
+printf '[project]\nname = "p"\nversion = "0.1.0"\n' > "$work/pyproject.toml"
+stub uv <<'STUB'
+#!/usr/bin/env bash
+if [[ "$*" == *--version* || "$*" == *"import xdist"* ]]; then exit 0; fi
+shift 2 # run pytest
+printf '%s\n%s\n' "$*" "${PYTHONPATH:-}" >> "${MARKER:?}"
+STUB
+out="$(MARKER="$work/pytest-args" capabilities run test)"
+args="$(head -n 1 "$work/pytest-args" 2>/dev/null)"
+if [[ "$args" == "-n auto --dist worksteal -p pytest_sandbox --randomly-seed="[0-9]* ]] &&
+  [[ "$(sed -n 2p "$work/pytest-args")" == "$work/scripts/libs" ]] &&
+  grep -qE '^test +pass +python \(seed [0-9]+\)$' <<<"$out" &&
+  grep -q -- "--randomly-seed=$(sed -E 's/.*seed ([0-9]+).*/\1/' <<<"$(grep '^test ' <<<"$out")") " <<<"$args "; then
+  pass
+else
+  fail "pytest ran as '$args' with PYTHONPATH '$(sed -n 2p "$work/pytest-args" 2>/dev/null)': $out"
+fi
+
+# Serial would pass over the very collisions the gate is asking about, so a
+# missing plugin is a failure that names its fix, and pytest does not run.
+fixture "a missing pytest-xdist or pytest-randomly fails with the fix"
+printf '[project]\nname = "p"\nversion = "0.1.0"\n' > "$work/pyproject.toml"
+stub uv <<'STUB'
+#!/usr/bin/env bash
+if [[ "$*" == *--version* ]]; then exit 0; fi
+if [[ "$*" == *"import xdist"* ]]; then exit 1; fi
+printf '%s\n' "$*" >> "${MARKER:?}"
+STUB
+out="$(MARKER="$work/pytest-args" capabilities run test)"
+if grep -qE '^test +FAIL +python \(exit 1; add pytest-xdist and pytest-randomly to the dev dependencies\)$' <<<"$out" &&
+  [[ ! -e "$work/pytest-args" ]]; then
+  pass
+else
+  fail "pytest ran ($(cat "$work/pytest-args" 2>/dev/null)) or the row names no fix: $out"
+fi
+
+# The sandbox writes the shared_state tests it let through to the file the
+# adapter names; the row lists them, and the file does not outlive the run.
+fixture "the gate's pytest row lists the shared_state tests"
+printf '[project]\nname = "p"\nversion = "0.1.0"\n' > "$work/pyproject.toml"
+stub uv <<'STUB'
+#!/usr/bin/env bash
+if [[ "$*" == *--version* || "$*" == *"import xdist"* ]]; then exit 0; fi
+printf 'tests/test_a.py::test_one\ntests/test_b.py::test_two\n' > "${PYTEST_SANDBOX_SHARED_STATE:?}"
+STUB
+out="$(capabilities run test)"
+if grep -qE '^test +pass +python \(seed [0-9]+; shared_state: tests/test_a.py::test_one, tests/test_b.py::test_two\)$' <<<"$out" &&
+  [[ -z "$(find "$work/tmp" -name 'pytest-shared-state.*' 2>/dev/null)" ]]; then
+  pass
+else
+  fail "the row does not list the shared_state tests, or the listing was left behind: $out"
+fi
+
 # And the other side of it: the tier's own run names those directories on the
 # command line, which overrides any testpaths the project set.
 fixture "the tier's pytest run names the tier"

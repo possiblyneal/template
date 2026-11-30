@@ -23,6 +23,7 @@ package = false
 [dependency-groups]
 dev = [
     "pytest>=8",
+    "pytest-randomly>=3",
     "pytest-xdist>=3",
     "ruff>=0.16",
     "ty>=0.0.1a21",

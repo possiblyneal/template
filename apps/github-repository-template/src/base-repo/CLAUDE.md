@@ -16,6 +16,11 @@ Use these instead of per-language tools. `check` and `fix` run for every languag
   this, since `check` already does
 - `scripts/run [unit] [--entry <name>] [-- args…]` — start a unit; the unit name is required when `apps/` holds several
 
+The Python test step runs the suite in parallel (`pytest-xdist`), in shuffled order (`pytest-randomly`, seed in its Result row), inside the sandbox plugin `pytest_sandbox.py`, which points `HOME`, the
+XDG directories and `TMPDIR` into each test's `tmp_path`; the pre-commit, uv, Go, Cargo and npm caches stay shared. A test writes only under its `tmp_path` or a path `tempfile` created, never to a
+fixed path, and does not depend on order; the `sandbox-literal-paths` hook rejects a fixed path a test file sends to the filesystem. `@pytest.mark.shared_state("reason")` exempts a test, which the
+Result row then lists. `-n 0` runs serially and `-p no:randomly` unshuffled, for debugging only.
+
 `ls scripts/` lists the rest, such as `doctor`, `integration`, and `package`.
 
 ### Layout

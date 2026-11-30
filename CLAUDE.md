@@ -43,6 +43,7 @@ Use the repository scripts instead of per-language tools. When changing a comman
 | Check layout | Run `scripts/structure` for file placement and unit declarations. Judge content scope separately. |
 | Check mirrored files | Run `scripts/payload-parity`. It reports rather than repairs; some findings include a mirror command when staged changes establish the direction. |
 | Run a program | Use `scripts/run [unit] [--entry <name>] [-- args…]`. Name the unit or entry when there is more than one; take the entry name from its language manifest. |
+| Debug a test that fails only in the gate | The gate runs pytest in parallel, shuffled from the seed in its Result row, inside `scripts/libs/pytest_sandbox.py`. Replay with `--randomly-seed=<n>`; `-n 0` runs serially and `-p no:randomly` unshuffled, for debugging only. A test writes only under `tmp_path` or a `tempfile`-made path. |
 | Run integration tests | Run `scripts/integration` for `tests/integration/` at any scope. The gate excludes this tier because it may need external services. |
 | Package a unit | Run `scripts/package [unit]` outside the gate. Executable packaging empties the unit's `dist/` before writing targets; Quadlet packaging validates `deploy/quadlet/`. |
 | Remove build output | Run `scripts/clean` to recursively delete build output and tool caches. |
