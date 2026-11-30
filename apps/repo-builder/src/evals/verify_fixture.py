@@ -78,6 +78,9 @@ def tags_a_language(text: str) -> bool:
     return False
 
 
+PYTHON_TOOLS = ("ruff", "ty", "pytest", "pytest-xdist", "pytest-randomly")
+
+
 def handover_declares_python_tools(text: str) -> bool:
     """The handover's manifest sentence names the tools, and names the right ones.
 
@@ -85,7 +88,8 @@ def handover_declares_python_tools(text: str) -> bool:
     already guaranteed by the handover's own expected-initial-state line about
     the absent root manifest, and an answer of "declares no tools" is what a
     language owing none says -- neither could fail here, where the invocation
-    names Python. Read the sentence and require Python's own three.
+    names Python. Read the sentence and require all five Python owes: the gate
+    runs pytest in parallel and shuffled, and fails without either plugin.
     """
     lowered = text.lower()
     start = lowered.find("first root manifest owes")
@@ -93,7 +97,7 @@ def handover_declares_python_tools(text: str) -> bool:
         return False
     end = lowered.find("undeclared tool", start)
     sentence = lowered[start : end if end != -1 else len(lowered)]
-    return all(re.search(rf"\b{tool}\b", sentence) for tool in ("ruff", "ty", "pytest"))
+    return all(re.search(rf"\b{tool}\b", sentence) for tool in PYTHON_TOOLS)
 
 
 def instructions_merged_without_conflict(text: str) -> bool:
@@ -264,7 +268,8 @@ def generation(root: Path, fixture: dict[str, object]) -> list[Check]:
             # the first real commit -- so the obligation can only be asserted
             # where it is stated: the handover.
             handover_declares_python_tools,
-            "handover's manifest line names ruff, ty and pytest, the tools Python owes",
+            "handover's manifest line names ruff, ty, pytest, pytest-xdist and"
+            " pytest-randomly, the tools Python owes",
         ),
         report_check(
             report,

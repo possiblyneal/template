@@ -189,7 +189,7 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
   stops on; exit 2 is a refusal.
 
 - `src/scripts/tests/` — the pytest suite over `preflight.py`, `retrofit.py`, `update.py`, `generate.py`, `orca_icon.py` (against a fake runtime socket) and `src/evals/verify_fixture.py`'s retrofit
-  grading, plus four checks that are not about this unit's code:
+  grading and handover tool check, plus four checks that are not about this unit's code:
   - `test_addon_adoption.py` — on the template payload.
   - `test_template_contract.py` — on whether the payload `CLAUDE.md`'s Template Contract lists what the payload's `scripts/structure` enforces and names scripts the payload ships.
   - `test_reference_assertions.py` — on whether `src/references/` still describes a payload that exists and whether every payload path is reached by an ownership rule.
