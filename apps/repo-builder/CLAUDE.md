@@ -62,7 +62,8 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
 ### update.py
 
 - `src/scripts/update.py` — runs an update's mechanical steps and reports each as JSON. Subcommands:
-  - `apply` — runs `update_preflight` and lands every delta path that needs no judgment, staged, at the payload's mode read from the target commit. It lands:
+  - `apply` — runs `update_preflight` and lands every delta path that needs no judgment, staged, at the payload's mode read from the target commit. A delta adding
+    `scripts/libs/pytest_sandbox.py` to a destination whose root `pyproject.toml` does not declare both `pytest-xdist` and `pytest-randomly` is refused before any write. It lands:
     - an unmodified path;
     - a `current` path the destination already holds at the target;
     - an absent add;
@@ -188,10 +189,11 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
   stops on; exit 2 is a refusal.
 
 - `src/scripts/tests/` — the pytest suite over `preflight.py`, `retrofit.py`, `update.py`, `generate.py`, `orca_icon.py` (against a fake runtime socket) and `src/evals/verify_fixture.py`'s retrofit
-  grading, plus three checks that are not about this unit's code:
+  grading and handover tool check, plus four checks that are not about this unit's code:
   - `test_addon_adoption.py` — on the template payload.
   - `test_template_contract.py` — on whether the payload `CLAUDE.md`'s Template Contract lists what the payload's `scripts/structure` enforces and names scripts the payload ships.
   - `test_reference_assertions.py` — on whether `src/references/` still describes a payload that exists and whether every payload path is reached by an ownership rule.
+  - `test_pytest_sandbox.py` — on whether the payload's `scripts/libs/pytest_sandbox.py` fails a fixed-path write and passes `tmp_path`, `tempfile` and `shared_state` ones, serially and under xdist.
 
 - `src/evals/` — `evals.json` and the fixture helpers the skill-eval tooling runs it against. `verify_fixture.py` grades a retrofit fixture (`retrofit`, `retrofit-red`) against the candidate
   worktree it finds on the destination clone's `retrofit/<first 12 of the target commit>` branch; it grades the candidate and the clone, not the chat report, which has no fixed path.

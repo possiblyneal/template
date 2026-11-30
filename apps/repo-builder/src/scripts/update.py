@@ -34,6 +34,10 @@ CODEQL = ".github/workflows/codeql.yml"
 EXECUTABLE = "100755"
 SYMLINK = "120000"
 SLOT = "[[FILL:"
+# The gate's pytest sandbox. An update that brings it brings the adapter that
+# runs pytest in parallel and shuffled, and fails without these two plugins.
+PYTEST_SANDBOX = "scripts/libs/pytest_sandbox.py"
+PARALLEL_PLUGINS = ("pytest-xdist", "pytest-randomly")
 # The folders under a unit that are not domains, from scripts/structure:
 # src/, every scoped folder, and every toolchain folder.
 NOT_DOMAINS = frozenset(
@@ -400,6 +404,51 @@ def left_reason(
     return str(state)
 
 
+def declared_requirements(manifest: Path) -> set[str]:
+    """Every requirement name `pyproject.toml` declares, normalized as PEP 503 does."""
+    data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    project = data.get("project", {})
+    lists = [
+        project.get("dependencies", []),
+        *project.get("optional-dependencies", {}).values(),
+        *data.get("dependency-groups", {}).values(),
+        data.get("tool", {}).get("uv", {}).get("dev-dependencies", []),
+    ]
+    names = set()
+    for requirements in lists:
+        for requirement in requirements:
+            # A dependency group may include another group by table.
+            if isinstance(requirement, str):
+                name = re.split(r"[^A-Za-z0-9._-]", requirement.strip(), maxsplit=1)[0]
+                names.add(re.sub(r"[-_.]+", "-", name).lower())
+    return names
+
+
+def require_parallel_plugins(destination: Path, changes: list) -> None:
+    """Refuse an update that brings the sandbox to a suite never audited for it.
+
+    The adapter it lands fails the gate without pytest-xdist and
+    pytest-randomly, and a suite that has never run in parallel, shuffled and
+    sandboxed has fixed paths and order dependencies to find first. That audit
+    is the destination's work, so the update stops before writing anything.
+    """
+    manifest = destination / "pyproject.toml"
+    if not manifest.is_file() or not any(
+        change["path"] == PYTEST_SANDBOX for change in changes
+    ):
+        return
+    missing = [
+        name for name in PARALLEL_PLUGINS if name not in declared_requirements(manifest)
+    ]
+    if missing:
+        raise PreflightError(
+            f"{destination} declares no {' or '.join(missing)}: this update runs its"
+            " pytest suite in parallel, shuffled and sandboxed, so the destination"
+            " needs the parallel-safety audit and both plugins in its dev"
+            " dependencies first"
+        )
+
+
 def apply_update(arguments: argparse.Namespace) -> dict[str, object]:
     result = preflight.update_preflight(
         argparse.Namespace(**{**vars(arguments), "manifest": MANIFEST})
@@ -420,6 +469,7 @@ def apply_update(arguments: argparse.Namespace) -> dict[str, object]:
 
     changes = result["changes"]
     assert isinstance(changes, list)
+    require_parallel_plugins(destination, changes)
     touches_dependabot = any(change["path"] == DEPENDABOT for change in changes)
     baseline = None
     if touches_dependabot:
