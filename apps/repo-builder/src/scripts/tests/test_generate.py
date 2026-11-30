@@ -1498,6 +1498,32 @@ class RenderTests(unittest.TestCase):
             self.assertIn("[[FILL:", json.loads(result.stderr)["error"])
             self.assertEqual(gh_calls(directory), [])
 
+    def test_a_relative_records_prefix_hands_gh_a_body_it_can_open(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            candidate, records = materialized_candidate(directory)
+            origin = Path(directory) / "origin.git"
+            git("init", "-q", "--bare", "-b", "main", str(origin), cwd=directory)
+            git("remote", "add", "origin", str(origin), cwd=candidate)
+            git("switch", "-q", "-c", "bootstrap", cwd=candidate)
+            git("commit", "-q", "--allow-empty", "-m", "feat: generate", cwd=candidate)
+            body = Path(f"{records}.pr-body.md")
+            body.write_text("## Decisions\n\nfilled\n")
+            url = "https://github.com/acme/billing-service/pull/1"
+
+            result = run_generate(
+                "publish",
+                "--records",
+                os.path.relpath(records, directory),
+                cwd=directory,
+                env=stub_gh(directory, [{"args": ["pr", "create"], "stdout": url}]),
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["pull_request"], url)
+            (call,) = gh_calls(directory)
+            sent = Path(call[call.index("--body-file") + 1])
+            self.assertTrue((candidate / sent).is_file(), sent)
+
 
 if __name__ == "__main__":
     unittest.main()
