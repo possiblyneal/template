@@ -688,7 +688,9 @@ def publish(arguments: argparse.Namespace) -> dict[str, object]:
         "--title",
         git_output(candidate, "log", "-1", "--format=%s"),
         "--body-file",
-        str(body),
+        # gh runs inside the candidate, so a body named relative to the
+        # caller's directory would not be found there.
+        str(body.resolve()),
     )
     if created.returncode != 0:
         raise PreflightError(f"gh pr create failed: {created.stderr.strip()}")
