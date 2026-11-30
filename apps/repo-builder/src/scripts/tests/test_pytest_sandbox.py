@@ -65,6 +65,7 @@ SUITE = textwrap.dedent(
         assert Path("~").expanduser() == home
         assert os.environ["XDG_CACHE_HOME"] == str(home / ".cache")
         assert os.environ["XDG_CONFIG_HOME"] == str(home / ".config")
+        assert os.environ["XDG_DATA_HOME"] == str(home / ".local" / "share")
         assert os.environ["XDG_STATE_HOME"] == str(home / ".local" / "state")
         assert tempfile.gettempdir() == str(tmp_path)
         (Path("~").expanduser() / "note.txt").write_text("x")

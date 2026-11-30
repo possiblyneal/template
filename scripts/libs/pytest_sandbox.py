@@ -8,7 +8,7 @@ fixed path fails the test here, every run, rather than now and then under load.
 
 While a test runs:
 
-- HOME, the three XDG base directories, and TMPDIR point into its tmp_path, so
+- HOME, the four XDG base directories, and TMPDIR point into its tmp_path, so
   `~` and every program that honors them, child processes included, land there.
   The toolchains' download caches and installs (pre-commit's, uv's, Go's,
   Cargo's, npm's) stay where they were: each is safe to share between
@@ -55,13 +55,17 @@ def _tool_homes() -> dict[str, str]:
     cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(home, ".cache")
     data = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
     gopath = os.environ.get("GOPATH") or os.path.join(home, "go")
+    # Go's os.UserCacheDir ignores XDG on macOS.
+    go_cache = (
+        os.path.join(home, "Library", "Caches") if sys.platform == "darwin" else cache
+    )
     defaults = {
         "PRE_COMMIT_HOME": os.path.join(cache, "pre-commit"),
         "UV_CACHE_DIR": os.path.join(cache, "uv"),
         "UV_PYTHON_INSTALL_DIR": os.path.join(data, "uv", "python"),
         "GOPATH": gopath,
         "GOMODCACHE": os.path.join(gopath, "pkg", "mod"),
-        "GOCACHE": os.path.join(cache, "go-build"),
+        "GOCACHE": os.path.join(go_cache, "go-build"),
         "CARGO_HOME": os.path.join(home, ".cargo"),
         "RUSTUP_HOME": os.path.join(home, ".rustup"),
         "npm_config_cache": os.path.join(home, ".npm"),
@@ -159,6 +163,7 @@ def _sandbox(request: pytest.FixtureRequest, tmp_path, monkeypatch: pytest.Monke
         "HOME": home,
         "XDG_CACHE_HOME": home / ".cache",
         "XDG_CONFIG_HOME": home / ".config",
+        "XDG_DATA_HOME": home / ".local" / "share",
         "XDG_STATE_HOME": home / ".local" / "state",
         "TMPDIR": tmp_path,
     }.items():
