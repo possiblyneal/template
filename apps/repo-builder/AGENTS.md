@@ -37,7 +37,8 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
 ### preflight.py and retrofit.py
 
 - `src/scripts/preflight.py` — validates and describes inputs before a flow acts. Retrofit shares its git helpers and addon manifest reader, not its record helpers: every `load_provenance` check
-  reads a `.repo-template.json` retrofit has not written yet.
+  reads a `.repo-template.json` retrofit has not written yet. It reads a folder's deleted `CLAUDE.md` and added `AGENTS.md` in the update delta as one rename, status `R000`: git stops
+  pairing them once the payload's text changes enough, and read apart the destination's file would be deleted unmerged.
 
 - `src/scripts/retrofit.py` — runs a retrofit's fixed steps and reports each as JSON. Subcommands:
   - `proofs`, `normalize`, `facts`.

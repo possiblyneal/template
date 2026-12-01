@@ -681,8 +681,64 @@ class DependabotDerivationTests(unittest.TestCase):
             self.assertEqual(watched, [["cargo", "/"], ["cargo", "/crates/a"]])
 
 
+def ownership_paths(fixture: Fixture) -> list[str]:
+    manifest = json.loads((fixture.destination / ".repo-template.json").read_text())
+    return [rule["path"] for rule in manifest["ownership"]]
+
+
+# Ten lines whose rewrite keeps too little for git's rename detection: the
+# delta from every real destination's recorded commit reads `D CLAUDE.md`
+# and `A AGENTS.md`, never `R`.
+TEN = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n"
+TEN_REWRITTEN = "ONE\nTWO\nTHREE\nFOUR\nFIVE\nSIX\nSEVEN\neight\nnine\nten\n"
+TEN_HELD = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nTEN\n"
+TEN_MERGED = "ONE\nTWO\nTHREE\nFOUR\nFIVE\nSIX\nSEVEN\neight\nnine\nTEN\n"
+
+
 class InstructionFileRenameTests(unittest.TestCase):
     """Claude Code reads `AGENTS.md` only where no `CLAUDE.md` exists above it."""
+
+    def test_an_undetected_rename_of_an_unmodified_root_file_moves_it(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": TEN},
+                {"CLAUDE.md": None, "AGENTS.md": TEN_REWRITTEN},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(result["left"], [])
+            self.assertEqual(
+                (fixture.destination / "AGENTS.md").read_text(), TEN_REWRITTEN
+            )
+            self.assertFalse((fixture.destination / "CLAUDE.md").exists())
+            self.assertEqual(
+                result["removed"],
+                [{"path": "AGENTS.md", "action": "move", "old_path": "CLAUDE.md"}],
+            )
+            self.assertIn("AGENTS.md", ownership_paths(fixture))
+            self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
+
+    def test_an_undetected_rename_of_an_edited_root_file_merges(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": TEN},
+                {"CLAUDE.md": None, "AGENTS.md": TEN_REWRITTEN},
+                held={"CLAUDE.md": TEN_HELD},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(result["left"], [])
+            self.assertEqual(
+                (fixture.destination / "AGENTS.md").read_text(), TEN_MERGED
+            )
+            self.assertFalse((fixture.destination / "CLAUDE.md").exists())
+            self.assertEqual(result["applied_paths"]["merge"], ["AGENTS.md"])
+            self.assertIn("AGENTS.md", ownership_paths(fixture))
+            self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
 
     def test_a_destination_edited_root_file_merges_into_the_renamed_one(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

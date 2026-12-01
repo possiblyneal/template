@@ -118,6 +118,32 @@ class PreflightUnitTests(unittest.TestCase):
             ],
         )
 
+    def test_a_deleted_claude_md_and_an_added_agents_md_beside_it_are_a_rename(
+        self,
+    ) -> None:
+        """Git reads a rewritten file as a delete and an add; only a sibling pairs."""
+        output = (
+            "A\0base-repo/AGENTS.md\0D\0base-repo/CLAUDE.md\0"
+            "D\0base-repo/docs/CLAUDE.md\0A\0base-repo/apps/AGENTS.md\0"
+        )
+
+        changes = preflight.parse_name_status(
+            output, "base-repo", [preflight.OwnershipRule("CLAUDE.md", "managed", 0)]
+        )
+
+        self.assertEqual(
+            [
+                (change["status"], change.get("old_path"), change["path"])
+                for change in changes
+            ],
+            [
+                ("R000", "CLAUDE.md", "AGENTS.md"),
+                ("D", None, "docs/CLAUDE.md"),
+                ("A", None, "apps/AGENTS.md"),
+            ],
+        )
+        self.assertEqual(changes[0]["ownership"], "managed")
+
     def test_a_rename_is_overridden_under_the_name_the_record_holds(self) -> None:
         """The record names the path the destination had, which a rename moves off."""
         changes = preflight.parse_name_status(

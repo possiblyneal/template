@@ -479,11 +479,46 @@ def classify_path(path: str, rules: list[OwnershipRule]) -> tuple[str, str | Non
     return selected.mode, selected.path
 
 
+def pair_instruction_renames(
+    entries: list[tuple[str, str, str]],
+) -> list[tuple[str, str, str]]:
+    """Read a folder's deleted `CLAUDE.md` and added `AGENTS.md` as one rename.
+
+    Git calls a pair a rename only while the two blobs stay similar, and the
+    payload's instruction file changes too much across most deltas for that:
+    read apart, the destination's file is deleted rather than moved and its
+    text never meets the payload's in a three-way merge. The status keeps
+    git's score form; `R000` says the contents were not what paired them.
+    """
+    added = {
+        new
+        for status, _, new in entries
+        if status == "A" and PurePosixPath(new).name == INSTRUCTION_FILE
+    }
+    pairs = {
+        old: str(PurePosixPath(old).with_name(INSTRUCTION_FILE))
+        for status, old, _ in entries
+        if status == "D"
+        and PurePosixPath(old).name == LEGACY_INSTRUCTION_FILE
+        and str(PurePosixPath(old).with_name(INSTRUCTION_FILE)) in added
+    }
+    sources = {new: old for old, new in pairs.items()}
+    paired: list[tuple[str, str, str]] = []
+    for status, old, new in entries:
+        if status == "D" and old in pairs:
+            continue
+        if status == "A" and new in sources:
+            paired.append(("R000", sources[new], new))
+        else:
+            paired.append((status, old, new))
+    return paired
+
+
 def parse_name_status(
     output: str, subtree: str, rules: list[OwnershipRule]
 ) -> list[dict[str, object]]:
     fields = output.split("\0") if output else []
-    changes: list[dict[str, object]] = []
+    entries: list[tuple[str, str, str]] = []
     index = 0
     prefix = f"{subtree.rstrip('/')}/"
     while index < len(fields) and fields[index]:
@@ -496,8 +531,11 @@ def parse_name_status(
             old_source = fields[index]
             new_source = old_source
             index += 1
-        old_path = old_source.removeprefix(prefix)
-        new_path = new_source.removeprefix(prefix)
+        entries.append(
+            (status, old_source.removeprefix(prefix), new_source.removeprefix(prefix))
+        )
+    changes: list[dict[str, object]] = []
+    for status, old_path, new_path in pair_instruction_renames(entries):
         candidate_path = old_path if status.startswith("D") else new_path
         mode, rule = classify_path(candidate_path, rules)
         if rule is None and status.startswith("R"):
