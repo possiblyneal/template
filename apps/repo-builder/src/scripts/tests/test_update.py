@@ -921,6 +921,58 @@ class InstructionFileRenameTests(unittest.TestCase):
             proof = run("proof", *fixture.arguments())
             self.assertEqual(proof.returncode, 0, proof.stderr)
 
+    def test_a_delta_rename_with_differing_entries_is_left_once(self) -> None:
+        # The delta rename and the in-place pass both find the differing
+        # entries; the CLAUDE.md is reported once.
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES, "scripts/tool": OLD},
+                {"scripts/tool": NEW},
+                moves={"CLAUDE.md": "AGENTS.md"},
+                held={"AGENTS.md": "destination's own\n"},
+                overrides=[
+                    {"path": "CLAUDE.md", "reason": "kept"},
+                    {"path": "AGENTS.md", "reason": "other"},
+                ],
+            )
+            manifest = fixture.destination / ".repo-template.json"
+            record = json.loads(manifest.read_text())
+            record["ownership"].append({"path": "AGENTS.md", "mode": "managed"})
+            manifest.write_text(json.dumps(record, indent=4) + "\n")
+            git("commit", "-q", "-am", "name AGENTS.md", cwd=fixture.destination)
+            before = manifest.read_text()
+
+            result = fixture.command("apply")
+
+            self.assertEqual(manifest.read_text(), before)
+            self.assertEqual(
+                [entry["reason"] for entry in result["left"]].count(
+                    "manifest-entries-differ"
+                ),
+                1,
+            )
+
+    def test_a_superseded_record_keeps_the_old_name(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES, "scripts/tool": OLD},
+                {"scripts/tool": NEW},
+            )
+            manifest = fixture.destination / ".repo-template.json"
+            record = json.loads(manifest.read_text())
+            superseded = [{"path": "CLAUDE.md", "did": "old notes", "by": "README.md"}]
+            record["generation"]["superseded"] = superseded
+            manifest.write_text(json.dumps(record, indent=4) + "\n")
+            git("commit", "-q", "-am", "record superseded", cwd=fixture.destination)
+
+            fixture.command("apply")
+
+            record = json.loads(manifest.read_text())
+            self.assertIn("AGENTS.md", ownership_paths(fixture))
+            self.assertEqual(record["generation"]["superseded"], superseded)
+
     def test_a_product_owned_delta_rename_is_still_renamed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = Fixture(
