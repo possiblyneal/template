@@ -616,11 +616,15 @@ def apply_update(arguments: argparse.Namespace) -> dict[str, object]:
             follow_instruction_rename(
                 destination, str(change["old_path"]), str(change["path"])
             )
-    left_paths = {entry["path"] for entry in left}
+    # Only a rename step 4 reads three ways needs its old name kept; a
+    # product-owned one is never read so, and is renamed like any other.
+    read_three_ways = {
+        entry["path"] for entry in left if entry["reason"] in ("conflicted", "modified")
+    }
     pending = {
         str(change["old_path"])
         for change in changes
-        if "old_path" in change and str(change["path"]) in left_paths
+        if "old_path" in change and str(change["path"]) in read_three_ways
     }
     renamed, blocked = rename_legacy_instruction_files(destination, pending)
     for landed in renamed:

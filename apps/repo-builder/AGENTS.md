@@ -80,7 +80,7 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
     - `conflicted` — a merge with overlapping edits;
     - `modified` — a deletion, a symlink, a rename whose new name the destination already holds, or a file `git merge-file` cannot run;
     - `absent`;
-    - `product-owned` — including a rename whose old path is product-owned;
+    - `product-owned` — including a rename whose old path is product-owned, a `CLAUDE.md` one still renamed in place;
     - `agents-md-exists` — a tracked `CLAUDE.md` whose folder already holds `AGENTS.md`;
     - `codeql-omitted-by-choice`.
 

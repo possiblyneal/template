@@ -801,6 +801,27 @@ class InstructionFileRenameTests(unittest.TestCase):
             self.assertIn("AGENTS.md", ownership_paths(fixture))
             self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
 
+    def test_a_product_owned_delta_rename_is_still_renamed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"apps/web/CLAUDE.md": LINES},
+                {"apps/web/AGENTS.md": LINES},
+                moves={"apps/web/CLAUDE.md": "apps/web/AGENTS.md"},
+                held={"apps/web/CLAUDE.md": "web\n"},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("apps/web/AGENTS.md", "product-owned")],
+            )
+            self.assertFalse((fixture.destination / "apps/web/CLAUDE.md").exists())
+            self.assertEqual(
+                (fixture.destination / "apps/web/AGENTS.md").read_text(), "web\n"
+            )
+
     def test_a_destination_edited_root_file_merges_into_the_renamed_one(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = Fixture(
