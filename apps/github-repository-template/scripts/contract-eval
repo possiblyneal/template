@@ -167,6 +167,13 @@ A greeting command-line program in apps/greeter.' "$claude_md"
 \
 None.\
 ' "$claude_md"
+  # The seds above cut by heading, so a payload reorder can delete sections
+  # without failing; both arms must still end with all six.
+  local heading
+  for heading in "Purpose & Tradeoffs" Ownership "Child Index" Contracts "Execution & Escalation" "Commands & Verification"; do
+    grep -Fxq "## $heading" "$claude_md" ||
+      { echo "fixture CLAUDE.md lost ## $heading; the payload headings changed" >&2; exit 1; }
+  done
   (cd "$dir" && uv sync --quiet && git init -q && git add -A && git commit -qm "chore: fixture")
 }
 
