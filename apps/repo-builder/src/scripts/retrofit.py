@@ -582,11 +582,35 @@ def instructions(arguments: argparse.Namespace) -> dict[str, object]:
             f"{update.MANIFEST} is missing; write the manifest before renaming"
         )
     moved, left = update.rename_legacy_instruction_files(candidate, set())
-    remaining = [
+    tracked = set(nul_fields(candidate, "ls-files", "-z"))
+    remaining = sorted(
         path
-        for path in nul_fields(candidate, "ls-files", "-z")
+        for path in tracked
         if posixpath.basename(path) == preflight.LEGACY_INSTRUCTION_FILE
+    )
+    # The rename pass compares manifest entries only for a file it finds, so
+    # a rerun after the move would read a hand merge still owed as done.
+    # Entries on a `CLAUDE.md` no longer tracked are checked from the manifest.
+    manifest = json.loads((candidate / update.MANIFEST).read_text(encoding="utf-8"))
+    entries = [
+        *manifest.get("ownership", []),
+        *manifest.get("generation", {}).get("overrides", []),
     ]
+    reported = {entry["path"] for entry in left}
+    stale = sorted(
+        {
+            entry["path"]
+            for entry in entries
+            if posixpath.basename(entry.get("path", ""))
+            == preflight.LEGACY_INSTRUCTION_FILE
+            and entry["path"] not in tracked
+            and entry["path"] not in reported
+        }
+    )
+    for old_path in stale:
+        path = posixpath.join(posixpath.dirname(old_path), preflight.INSTRUCTION_FILE)
+        if update.follow_instruction_rename(candidate, old_path, path):
+            left.append(update.manifest_entries_differ(old_path))
     return {
         "operation": "instructions",
         "candidate": str(candidate),
