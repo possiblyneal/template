@@ -358,14 +358,17 @@ else
   fail "the message parses as: $(trailers "$out")"
 fi
 
-# Codex started from Claude Code inherits its variables, but Claude Code's
-# shell runs Codex, not the commit; env stands in for Codex between them.
+# Codex started from Claude Code inherits its variables, and Claude Code's
+# entry for the command that started Codex matches its shell, since that
+# command mentions git. env stands in for Codex, setting the call's IDs
+# below Claude Code's shell.
 fixture "a Codex entry names the model under an enclosing Claude Code session"
-entry sess-1 glm-5.1 "$(commit_cmd)"
+codex_cmd="env CODEX_THREAD_ID=thread-1 CODEX_TOOL_CALL_ID=exec-1 $(commit_cmd)"
+entry sess-1 glm-5.1 "$codex_cmd"
 codex_entry thread-1 exec-1 gpt-6.2-sol
 out="$(claude_rewrite "feat: add a thing
 
-A body." "env $(commit_cmd)" CLAUDE_CODE_SESSION_ID=sess-1 CODEX_THREAD_ID=thread-1 CODEX_TOOL_CALL_ID=exec-1)"
+A body." "$codex_cmd" CLAUDE_CODE_SESSION_ID=sess-1)"
 if [[ "$(trailers "$out")" == "Generated-By: gpt-6.2-sol" ]]; then
   pass
 else

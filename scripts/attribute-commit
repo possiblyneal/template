@@ -31,9 +31,11 @@ set -euo pipefail
 # and tool_use_id, so that hook writes the model ID as the first line of
 # ${XDG_CACHE_HOME:-~/.cache}/codex-commit-model/<thread id>/<call id> and
 # this reads the one entry for the running call. Either agent's shell
-# inherits the other's variables when one is started from the other, so the
-# Claude Code entries are read first: they match only when Claude Code's own
-# shell is running this commit, which it is not when it started Codex.
+# inherits the other's variables when one is started from the other, and a
+# Claude Code entry also matches a shell running `codex exec '... git ...'`,
+# so neither route's answer alone says which agent is nearer the commit. The
+# call ID does: Codex sets it per command, so the Bash tool's shell holds it
+# only when Claude Code itself runs inside that call.
 #
 # When the message has no Generated-By trailer, this inserts one from
 # whichever source it finds. With neither the author writes the trailer. An
@@ -146,12 +148,11 @@ matching_model() {
   printf '%s' "$found"
 }
 
-# Prints the model recorded for the command this commit runs under, or
-# nothing. /proc keeps a multi-line command intact; ps may not, which then
+# Prints the model recorded for the command the Bash tool's shell given runs,
+# or nothing. /proc keeps a multi-line command intact; ps may not, which then
 # matches nothing and leaves commitlint to refuse the commit.
 session_model() {
-  local shell cmdline
-  shell="$(claude_shell)"
+  local shell="$1" cmdline
   [[ -n "$shell" ]] || return 0
   if [[ -r "/proc/$shell/cmdline" ]]; then
     cmdline="$(tr '\0' ' ' < "/proc/$shell/cmdline"; printf x)"
@@ -171,6 +172,27 @@ codex_model() {
   entry="${XDG_CACHE_HOME:-$HOME/.cache}/codex-commit-model/$thread/$call"
   [[ -f "$entry" ]] || return 0
   head -n 1 "$entry" 2>/dev/null || :
+}
+
+# Prints the model from the route of the agent nearest this commit, or
+# nothing. With both agents above it, the Bash tool's shell holding the
+# running Codex call's ID means Claude Code runs inside that call; lacking
+# it, Claude Code's shell started Codex. Without /proc that environment
+# cannot be read, and naming either model would be a guess.
+agent_model() {
+  local shell call="${CODEX_TOOL_CALL_ID:-}"
+  shell="$(claude_shell)"
+  if [[ -z "$call" ]]; then
+    session_model "$shell"
+  elif [[ -z "$shell" ]]; then
+    codex_model
+  elif [[ -r "/proc/$shell/environ" ]]; then
+    if tr '\0' '\n' < "/proc/$shell/environ" | grep -Fx "CODEX_TOOL_CALL_ID=$call" > /dev/null; then
+      session_model "$shell"
+    else
+      codex_model
+    fi
+  fi
 }
 
 # --check, at commit-msg: a Generated-By trailer must name a model ID. The
@@ -197,8 +219,7 @@ fi
 
 # A context-window suffix such as [1m] is a setting, not part of the model ID.
 model="${CLAUDE_COMMIT_MODEL:-}"
-[[ -n "$model" ]] || model="$(session_model)"
-[[ -n "$model" ]] || model="$(codex_model)"
+[[ -n "$model" ]] || model="$(agent_model)"
 model="${model%%\[*}"
 
 # Claude Code's own Co-Authored-By names the model by display name. Where the
