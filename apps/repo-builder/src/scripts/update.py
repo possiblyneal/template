@@ -191,6 +191,8 @@ def rename_legacy_instruction_files(
     the working directory, so one left behind hides the contract. Vendored
     trees are third-party text kept verbatim. A directory already holding an
     `AGENTS.md` is left for the flow: two files cannot both keep their text.
+    So is one inside a dot folder, where no `AGENTS.md` belongs: its text goes
+    into the nearest `AGENTS.md` outside it, by hand.
     A path in `pending` is the old name of a delta rename left for the flow,
     whose three-way read needs it where it is.
     """
@@ -204,6 +206,16 @@ def rename_legacy_instruction_files(
             or "vendor" in parts[:-1]
             or old_path in pending
         ):
+            continue
+        if any(part.startswith(".") for part in parts[:-1]):
+            left.append(
+                {
+                    "path": old_path,
+                    "status": "R",
+                    "destination_state": "modified",
+                    "reason": "dot-folder",
+                }
+            )
             continue
         path = posixpath.join(posixpath.dirname(old_path), preflight.INSTRUCTION_FILE)
         if path in tracked or (destination / path).exists():

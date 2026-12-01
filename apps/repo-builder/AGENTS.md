@@ -71,7 +71,7 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
     - an expired override;
     - a deletion the destination already made;
     - a `modified` path whose status is a modification or a rename and whose three-way merge is clean, written as action `merge` (a rename also in `removed` as a move);
-    - every other tracked `CLAUDE.md`, renamed to `AGENTS.md` in place as a move (`vendor/` trees excepted), with the manifest's `CLAUDE.md` ownership and override entries following;
+    - every other tracked `CLAUDE.md`, renamed to `AGENTS.md` in place as a move (`vendor/` trees and dot folders excepted), with the manifest's `CLAUDE.md` ownership and override entries following;
     - every `.github/` path in the delta, plus `codeql.yml` unless the record omitted it by choice;
     - `dependabot.yml` — as the payload's file with the ecosystem entries derived from the destination's tracked manifests appended, staged.
 
@@ -82,6 +82,7 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
     - `absent`;
     - `product-owned` — including a rename whose old path is product-owned, a `CLAUDE.md` one still renamed in place;
     - `agents-md-exists` — a tracked `CLAUDE.md` whose folder already holds `AGENTS.md`;
+    - `dot-folder` — a tracked `CLAUDE.md` inside a dot folder, where no `AGENTS.md` belongs, whose text the flow merges into the nearest `AGENTS.md` outside it;
     - `codeql-omitted-by-choice`.
 
     The manifest's `CLAUDE.md` entries follow a `CLAUDE.md` rename it leaves as well as one it lands, since the hand reconcile ends under `AGENTS.md`.

@@ -822,6 +822,32 @@ class InstructionFileRenameTests(unittest.TestCase):
                 (fixture.destination / "apps/web/AGENTS.md").read_text(), "web\n"
             )
 
+    def test_a_dot_folder_file_is_left_in_place_and_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"scripts/tool": OLD},
+                {"scripts/tool": NEW},
+                held={
+                    ".claude/CLAUDE.md": "dot\n",
+                    "apps/web/.config/CLAUDE.md": "nested dot\n",
+                },
+            )
+
+            result = fixture.command("apply")
+
+            for old in (".claude", "apps/web/.config"):
+                self.assertTrue((fixture.destination / old / "CLAUDE.md").exists())
+                self.assertFalse((fixture.destination / old / "AGENTS.md").exists())
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [
+                    (".claude/CLAUDE.md", "dot-folder"),
+                    ("apps/web/.config/CLAUDE.md", "dot-folder"),
+                ],
+            )
+            self.assertEqual(result["removed"], [])
+
     def test_a_destination_edited_root_file_merges_into_the_renamed_one(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = Fixture(
@@ -881,7 +907,6 @@ class InstructionFileRenameTests(unittest.TestCase):
                 held={
                     "apps/web/CLAUDE.md": "web\n",
                     "docs/CLAUDE.md": "docs\n",
-                    ".claude/CLAUDE.md": "dot\n",
                     "apps/web/vendor/lib/CLAUDE.md": "third party\n",
                     "apps/api/CLAUDE.md": "api\n",
                     "apps/api/AGENTS.md": "already\n",
@@ -890,7 +915,7 @@ class InstructionFileRenameTests(unittest.TestCase):
 
             result = fixture.command("apply")
 
-            for old in ("apps/web", "docs", ".claude"):
+            for old in ("apps/web", "docs"):
                 self.assertFalse((fixture.destination / old / "CLAUDE.md").exists())
                 self.assertTrue((fixture.destination / old / "AGENTS.md").exists())
             self.assertEqual(
@@ -901,7 +926,7 @@ class InstructionFileRenameTests(unittest.TestCase):
             )
             self.assertEqual(
                 sorted(entry["old_path"] for entry in result["removed"]),
-                [".claude/CLAUDE.md", "apps/web/CLAUDE.md", "docs/CLAUDE.md"],
+                ["apps/web/CLAUDE.md", "docs/CLAUDE.md"],
             )
             self.assertEqual(
                 [(entry["path"], entry["reason"]) for entry in result["left"]],

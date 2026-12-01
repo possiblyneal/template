@@ -13,7 +13,7 @@ status: proposed
 
 ## Decision
 
-The project-level instruction file is `AGENTS.md` at the root, in every child scope, and in addon folders, in this repository and in every generated one. A repository never carries a `CLAUDE.md` beside it. The user-level `~/.claude/CLAUDE.md` is outside this decision: Claude Code has no user-level `AGENTS.md`. Earlier ADRs, plans, and research notes keep the old name as a record of what was true then.
+The project-level instruction file is `AGENTS.md` at the root, in every child scope, and in addon folders, in this repository and in every generated one, but never in a dot folder, as the payload contract's Child Index rule states, although Claude Code also reads `.claude/AGENTS.md`. A repository never carries a `CLAUDE.md` beside it or in a dot folder; the text of a `.claude/CLAUDE.md` belongs in the nearest `AGENTS.md` outside the dot folder. The user-level `~/.claude/CLAUDE.md` is outside this decision: Claude Code has no user-level `AGENTS.md`. Earlier ADRs, plans, and research notes keep the old name as a record of what was true then.
 
 ## Context
 
@@ -28,7 +28,7 @@ Claude Code v2.1.277 and later reads `AGENTS.md` (and `.claude/AGENTS.md`) in th
 ## Consequences
 
 - The payload, `scripts/structure`'s root allowlist, `.repo-template.json` ownership, `contract-eval`, and the `check-added-large-files` exclusion name `AGENTS.md`.
-- `update.py apply` renames a destination's managed root `CLAUDE.md` through the delta's rename, which preflight pairs from a folder's deleted `CLAUDE.md` and added `AGENTS.md` where git's similarity detection reports them apart, merging the template's change into the destination's text, and renames every other tracked `CLAUDE.md` (not under `vendor/`) in place. A rename into a path the destination's ownership rules do not reach keeps the old path's ownership. A folder holding both files is reported as `agents-md-exists` for a hand merge.
+- `update.py apply` renames a destination's managed root `CLAUDE.md` through the delta's rename, which preflight pairs from a folder's deleted `CLAUDE.md` and added `AGENTS.md` where git's similarity detection reports them apart, merging the template's change into the destination's text, and renames every other tracked `CLAUDE.md` (not under `vendor/`) in place, except inside a dot folder: one there is reported as `dot-folder` for its text to be merged into the nearest `AGENTS.md` outside it. A rename into a path the destination's ownership rules do not reach keeps the old path's ownership. A folder holding both files is reported as `agents-md-exists` for a hand merge.
 - `preflight.py retrofit` reports a destination's `CLAUDE.md` as the payload `AGENTS.md`'s collision, with `held_as`; step 7 of the retrofit renames the rest.
 - A personal `CLAUDE.local.md` still hides the project `AGENTS.md` from Claude Code. The payload keeps ignoring it.
 - `InstructionsLoaded` hooks do not fire for `AGENTS.md`.
