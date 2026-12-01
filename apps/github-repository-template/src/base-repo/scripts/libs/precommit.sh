@@ -125,7 +125,7 @@ pre_commit_hooks_missing() {
 
   while IFS= read -r hook_type; do
     [[ -n "$hook_type" ]] || continue
-    [[ -e "$hooks_dir/$hook_type" ]] || printf '%s\n' "$hook_type"
+    [[ -f "$hooks_dir/$hook_type" && -x "$hooks_dir/$hook_type" ]] || printf '%s\n' "$hook_type"
   done <<< "$types"
 
   return 0

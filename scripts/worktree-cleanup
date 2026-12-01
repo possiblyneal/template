@@ -17,14 +17,19 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 0
 fi
 
-stale="$(git worktree prune --dry-run 2>&1 || true)"
+# Report only at session start. The mutating hook asks Git to describe the
+# entries it actually pruned, so it needs only one scan of the worktree list.
+args=(--verbose)
+if [[ "$mode" == "report" ]]; then
+  args+=(--dry-run)
+fi
+if ! stale="$(git worktree prune "${args[@]}" 2>&1)"; then
+  printf 'Could not inspect or prune stale worktree metadata: %.240s\n' "$stale" >&2
+  exit 0
+fi
 [[ -n "$stale" ]] || exit 0
 
 if [[ "$mode" == "prune" ]]; then
-  git worktree prune >/dev/null 2>&1 || {
-    echo "Could not prune stale worktree metadata."
-    exit 0
-  }
   echo "Pruned stale worktree metadata:"
 else
   echo "Stale worktree metadata:"

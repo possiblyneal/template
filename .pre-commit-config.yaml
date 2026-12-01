@@ -212,6 +212,7 @@ repos:
         entry: scripts/worktree-cleanup
         language: script
         pass_filenames: false
+        always_run: true
         stages: [post-checkout, post-merge]
 
       # The gate's pytest sandbox fails a test that writes outside its

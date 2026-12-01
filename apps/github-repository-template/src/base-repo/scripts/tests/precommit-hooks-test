@@ -127,7 +127,9 @@ fi
 # hooks are still reported.
 fixture "stage-specific hooks are reported missing" 'default_install_hook_types: [pre-commit, commit-msg, pre-push, post-checkout, post-merge]
 repos: []'
-touch "$work/.git/hooks/pre-commit"
+touch "$work/.git/hooks/pre-commit" "$work/.git/hooks/commit-msg"
+chmod +x "$work/.git/hooks/pre-commit"
+mkdir "$work/.git/hooks/pre-push"
 got="$(cd "$work" && pre_commit_hooks_missing .pre-commit-config.yaml)"
 if [[ "$got" == $'commit-msg\npre-push\npost-checkout\npost-merge' ]]; then
   pass
