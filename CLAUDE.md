@@ -71,42 +71,8 @@ For permission prompts, check `.claude/settings.json`, built-in protected paths,
 
 Choose the narrowest scope that owns the behavior: repository root, unit, or domain. Root `libs/` and `tests/` must span units; work specific to one unit belongs under that unit.
 
-### Units and domains
-
-- Put each independently delivered unit in `apps/<unit>/`. Nothing sits directly in `apps/` except unit directories; even `apps/docs/` names a unit.
-- Put code in the unit's `src/`, or split distinct business areas into `apps/<unit>/<domain>/src/`. Do not combine the two layouts or nest domains.
-- Declare each unit in its own `.unit.json`, never at domain scope. Read `docs/adrs/0001-declare-unit-delivery-as-two-facts.md` before changing the declaration.
-
-| Field | Allowed values |
-|---|---|
-| `schema_version` | Use `1`. |
-| `run` | Choose `oneshot`, `longlived`, or `none`. |
-| `ships.kind` | Choose `executable`, `quadlet`, or `none` independently of `run`. |
-| `ships.targets` | Specify targets only for `executable`, where they are required. Supported targets are `linux-amd64` and `macos-arm64`. |
-
-Include each language's packages in its root workspace manifest. Swift has no root manifest; a `CMakeLists.txt` below `src/` or beside another language's manifest belongs to that native build.
-
-### File placement
-
-| What belongs together | Where it goes |
-|---|---|
-| Shared code and tests | Use `libs/` and `tests/` at the owning scope. Use `tests/integration/` for the separately run integration tier. |
-| Shell scripts and built helpers | Use `scripts/` for portable shell regardless of caller. Use `tools/` for helpers built before use, one directory per program with its own manifest. |
-| Settings and deployment | Put defaults in `config/` and environment overrides in `deploy/env/`. Other deployment files go under `deploy/{quadlet,containerfile,compose,systemd}/`, never loose in `deploy/`. |
-| Data and runtime state | Track read-only data in `assets/`. Put files the program writes in gitignored `apps/<unit>/state/`. To seed a fresh clone, track the finished snapshot as an asset, not the working copy. |
-| Examples and dependencies | Use `examples/` for runnable demonstrations without assertions and `vendor/` for verbatim third-party code. A dependency you patch belongs in `libs/`. |
-| Documentation and scratch | Put Markdown in `docs/` at its owning scope. Other formats there need explicit permission. Use root `tmp/` for gitignored scratch. |
-| Repository infrastructure | Use `.claude/` for agent configuration, `.github/` for hosted automation, and `.devcontainer/` when adopting a dev container. |
-
-Scoped folders may nest but cannot introduce a `src/`. Depth rules stop at the first `src/`, `examples/`, `vendor/`, or recognized toolchain folder; the language or tool owns the layout below it.
-Vendored code skips lint, formatting, and tests, but still undergoes secret, size, and merge-conflict checks.
-
-Prefer the standard layout over an exception:
-
-- Use `scripts/structure` for the exact root allowlists. Root files are admitted by name; `.gitkeep` is permitted anywhere.
-- For a required toolchain directory, add the folder and its companion file to `toolchain_folders` in `scripts/structure` rather than granting each repository an exception.
-  If the directory can be relocated, place it in the standard layout instead.
-- In `.structure-allow`, name one file by exact path. Reserve a trailing `/` for a tracked fixture tree; the audit still checks that a domain has its own `src/`.
+Run `scripts/structure --guide` before adding a unit, relocating files, or changing layout rules. It lists the shared placement rules and the unit manifest.
+Read `docs/adrs/0001-declare-unit-delivery-as-two-facts.md` when changing the declaration. Prefer updating a shared toolchain rule to adding a repository exception.
 
 ## Repository settings
 

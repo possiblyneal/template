@@ -49,6 +49,10 @@ def json_list(name):
     return set(json.loads(structure_assignment(rf"^{name}='(\[.*?\])'", name)))
 
 
+def layout_guide():
+    return subprocess.check_output([STRUCTURE, "--guide"], text=True)
+
+
 def contract_line(prefix):
     """The one contract bullet starting with `prefix`, wrapped lines rejoined.
 
@@ -57,7 +61,7 @@ def contract_line(prefix):
     them into the one logical line the enumeration lives on. A nested list
     marker opens a sub-bullet, which is not part of this one.
     """
-    physical = CONTRACT.read_text().splitlines()
+    physical = layout_guide().splitlines()
     starts = [i for i, line in enumerate(physical) if line.startswith(prefix)]
     if len(starts) != 1:
         raise AssertionError(
@@ -87,6 +91,9 @@ def contract_section(heading):
 
 
 class TemplateContractTest(unittest.TestCase):
+    def test_contract_points_to_layout_guide(self):
+        self.assertIn("scripts/structure --guide", contract_section("### Layout"))
+
     def test_root_folders_match_the_audit(self):
         named = {span.rstrip("/") for span in contract_spans("- Root holds only")}
         self.assertEqual(named, bash_array("root_folders"))
@@ -132,7 +139,7 @@ class TemplateContractTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("jq"), "jq is not installed")
     def test_example_declaration_passes_the_audit(self):
-        example = re.search(r"```json\n(.*?)\n```", CONTRACT.read_text(), re.DOTALL)
+        example = re.search(r"```json\n(.*?)\n```", layout_guide(), re.DOTALL)
         if example is None:
             self.fail("the contract shows no .unit.json example")
         program = re.search(

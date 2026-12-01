@@ -133,10 +133,12 @@ fi
 fixture "a correct index is left alone"
 record 0001-a.md "A" accepted
 (cd "$work" && scripts/adr-index) > /dev/null 2>&1
+touch -t 200101010000 "$work/$index"
+touch -r "$work/$index" "$work/index-timestamp"
 before="$(cat "$work/$index")"
 out="$(cd "$work" && scripts/adr-index 2>&1)"
 status=$?
-if (( status == 0 )) && [[ -z "$out" ]] && [[ "$before" == "$(cat "$work/$index")" ]]; then
+if (( status == 0 )) && [[ -z "$out" && ! "$work/$index" -nt "$work/index-timestamp" ]] && [[ "$before" == "$(cat "$work/$index")" ]]; then
   pass
 else
   fail "a second run rewrote an index that was already correct"
