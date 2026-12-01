@@ -60,7 +60,7 @@ See `.github/dependabot.yml`'s header for the manifest mapping.
 - **Scripts contract:** Keep `scripts/CLAUDE.md` root-only.
   It is the sole expected difference under `scripts/`; `scripts/payload-parity` reports other differences and fails until they are fixed.
   Destinations build their own child contracts.
-- **Template Contract:** Put the bare Commands and Layout rules in `src/base-repo/CLAUDE.md`; the root keeps the fuller versions and rationale.
+- **Template Contract:** In `src/base-repo/CLAUDE.md`, put Layout under Contracts and Commands under Commands & Verification. The root keeps the fuller versions and rationale. `contract-eval` strips those two subsections from its bare fixture while retaining the six top-level headings.
   Update a changed rule in both in the same commit.
   Merge template updates into root Commands and Layout instead of adding a second contract section.
   Keep the payload's four common commands and point to `ls scripts/` for the rest.

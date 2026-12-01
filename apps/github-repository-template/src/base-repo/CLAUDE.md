@@ -1,24 +1,17 @@
-## Template Contract
+## Purpose & Tradeoffs
 
-These sections are identical in every repository built from the template. Do not edit them here: a repository whose shape needs to differ has found a gap in the template, so fix it there and let the
-next template update (`/repo-builder`) carry it. This repository's own instructions start at Purpose.
+## Ownership
 
-### Commands
+## Child Index
 
-Use these instead of per-language tools. `check` and `fix` run for every language present and report `pass`, `not-applicable`, `unavailable`, or `FAIL`.
+This project is not yet indexed. Before continuing you must scan the repository, create a `CLAUDE.md` in every child folder that is a durable boundary, and replace this message with one bullet per
+child `CLAUDE.md` — its path, then what that file owns. Go deep and scan files recursively to properly evaluate complexity. Do not create `CLAUDE.md` files in dot folders.
 
-- `scripts/check` — the full local gate, a superset of CI except the pull request's changelog check: doctor, structure, then lint, format, type check, test, and build with the script tests beside
-  them, security audit, pre-commit over every file. Prints the Result table and elapsed wall times, with the full run in `tmp/check.log`; overlapping timings are not additive. `--verbose` streams everything;
-  `--fast`, the commit-time gate, leaves `build`
-  to CI and so is no superset of it
-- `scripts/fix` — lint autofix, then formatting
-- `scripts/summarize <command…>` — run a check and print its Result table, any elapsed summary, and a verdict line with its exit status and counts by state; read `ci` and other commands through
-  this, since `check` already does
-- `scripts/run [unit] [--entry <name>] [-- args…]` — start a unit; the unit name is required when `apps/` holds several
-
-`ls scripts/` lists the rest, such as `doctor`, `integration`, and `package`.
+## Contracts
 
 ### Layout
+
+Layout and Commands are shared across generated repositories. Change these rules in the template and carry them back with `/repo-builder`.
 
 `scripts/check` fails on any of these; pre-commit runs `scripts/structure` over the placement rules on each commit.
 
@@ -59,17 +52,20 @@ Every unit has a `.unit.json` at its root, never at a domain's:
 - `ships.kind`: `executable`, `quadlet`, or `none`. `ships.targets` (`linux-amd64`, `macos-arm64`) is required for `executable` and rejected otherwise.
 - Any pairing of `run` and `ships` is valid.
 
-## Purpose & Tradeoffs
-
-## Ownership
-
-## Child Index
-
-This project is not yet indexed. Before continuing you must scan the repository, create a `CLAUDE.md` in every child folder that is a durable boundary, and replace this message with one bullet per
-child `CLAUDE.md` — its path, then what that file owns. Go deep and scan files recursively to properly evaluate complexity. Do not create `CLAUDE.md` files in dot folders.
-
-## Contracts
-
 ## Execution & Escalation
 
 ## Commands & Verification
+
+### Commands
+
+Use these instead of per-language tools. `scripts/check` and `scripts/fix` run for every language present and report `pass`, `not-applicable`, `unavailable`, or `FAIL`.
+
+- `scripts/check` — the full local gate, a superset of CI except the pull request's changelog check: doctor, structure, then lint, format, type check, test, and build with the script tests beside
+  them, security audit, pre-commit over every file. Prints the Result table and elapsed wall times, with the full run in `tmp/check.log`; overlapping timings are not additive. `--verbose` streams everything;
+  `--fast`, the commit-time gate, leaves `build` to CI and so is no superset of it.
+- `scripts/fix` — lint autofix, then formatting.
+- `scripts/summarize <command…>` — run a check and print its Result table, any elapsed summary, and a verdict line with its exit status and counts by state; read `ci` and other commands through
+  this, since `scripts/check` already does.
+- `scripts/run [unit] [--entry <name>] [-- args…]` — start a unit; the unit name is required when `apps/` holds several.
+
+`ls scripts/` lists the rest, such as `doctor`, `integration`, and `package`.

@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Measures what the payload CLAUDE.md's Template Contract is worth to an agent
 # working in a generated repository. Each task runs in two arms that differ
-# only in that section: `contract` keeps it, `bare` deletes it. Every run gets
+# only in the Layout and Commands subsections: `contract` keeps them, `bare` deletes them. Every run gets
 # a fresh fixture generated from the committed payload, with one Python unit,
 # and is graded on the fixture it leaves behind: scripts/structure must pass
 # and the task's own check must hold. Tokens, turns, and cost come from
@@ -44,13 +44,13 @@ for tool in claude jq uv; do
 done
 [[ -z "$(git -C "$repo_root" status --porcelain -- "$payload")" ]] ||
   { echo "commit $payload first: fixtures are built from HEAD" >&2; exit 1; }
-# The bare arm deletes from the contract's heading up to ## Purpose & Tradeoffs; without a
-# Purpose after it, that range would run to the end of the file.
-strip_contract='/^## Template Contract$/,/^## Purpose & Tradeoffs$/{/^## Purpose & Tradeoffs$/!d}'
+# Drop the shared subsections, keeping the six top-level headings in both arms.
+strip_contract='^### (Layout|Commands)$'
 contract_md="$(git -C "$repo_root" show "HEAD:$payload/CLAUDE.md")"
-if ! awk '/^## Template Contract$/ {c = 1} /^## Purpose & Tradeoffs$/ && c {p = 1} END {exit !p}' <<<"$contract_md"; then
-  echo "payload CLAUDE.md: no Template Contract ending at ## Purpose & Tradeoffs" >&2; exit 1
-fi
+for heading in Layout Commands; do
+  grep -Fxq "### $heading" <<<"$contract_md" ||
+    { echo "payload CLAUDE.md: missing ### $heading" >&2; exit 1; }
+done
 [[ -s "$HOME/.claude/.credentials.json" ]] || { echo "no Claude login at ~/.claude/.credentials.json" >&2; exit 1; }
 
 out="$repo_root/tmp/contract-eval/$(date +%Y%m%dT%H%M%S)"
@@ -151,7 +151,14 @@ EOF
   # Both arms get the sections a real repository fills in on first use, so
   # neither spends its run indexing; only the bare arm loses the contract.
   local claude_md="$dir/CLAUDE.md"
-  [[ "$arm" == bare ]] && sed -i "$strip_contract" "$claude_md"
+  if [[ "$arm" == bare ]]; then
+    awk -v contract="$strip_contract" '
+      $0 ~ contract { drop = 1; next }
+      /^#{2,3} / { drop = 0 }
+      !drop
+    ' "$claude_md" >"$claude_md.bare"
+    mv "$claude_md.bare" "$claude_md"
+  fi
   sed -i '/^## Purpose & Tradeoffs$/a\
 \
 A greeting command-line program in apps/greeter.' "$claude_md"
