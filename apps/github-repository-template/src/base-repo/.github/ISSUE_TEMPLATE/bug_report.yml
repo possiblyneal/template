@@ -82,7 +82,7 @@ body:
     id: logs
     attributes:
       label: Logs and traces
-      description: Paste the shortest relevant excerpt, or link a screenshot, trace, or test run.
+      description: Paste the shortest relevant excerpt inside a fenced code block, or link a screenshot, trace, or test run.
 
   - type: textarea
     id: agent_hints
