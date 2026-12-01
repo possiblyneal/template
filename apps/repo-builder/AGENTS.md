@@ -84,6 +84,8 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
     - `agents-md-exists` — a tracked `CLAUDE.md` whose folder already holds `AGENTS.md`;
     - `codeql-omitted-by-choice`.
 
+    The manifest's `CLAUDE.md` entries follow a `CLAUDE.md` rename it leaves as well as one it lands, since the hand reconcile ends under `AGENTS.md`.
+
     A path the ignore file excludes is written to disk and not staged.
 
     Its output:

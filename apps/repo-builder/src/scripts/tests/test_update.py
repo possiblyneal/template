@@ -740,6 +740,67 @@ class InstructionFileRenameTests(unittest.TestCase):
             self.assertIn("AGENTS.md", ownership_paths(fixture))
             self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
 
+    def test_a_conflicted_root_rename_still_renames_the_manifest_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES},
+                {"AGENTS.md": TEMPLATE_EDIT},
+                moves={"CLAUDE.md": "AGENTS.md"},
+                held={"CLAUDE.md": "ONE\ndestination\n"},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("AGENTS.md", "conflicted")],
+            )
+            self.assertIn("AGENTS.md", ownership_paths(fixture))
+            self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
+
+    def test_a_root_rename_onto_a_held_agents_md_renames_the_manifest_entry(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES},
+                {"AGENTS.md": TEMPLATE_EDIT},
+                moves={"CLAUDE.md": "AGENTS.md"},
+                held={"AGENTS.md": "destination's own\n"},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("AGENTS.md", "modified")],
+            )
+            self.assertTrue((fixture.destination / "CLAUDE.md").exists())
+            self.assertIn("AGENTS.md", ownership_paths(fixture))
+            self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
+
+    def test_a_root_file_beside_a_held_agents_md_renames_the_manifest_entry(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES, "scripts/tool": OLD},
+                {"scripts/tool": NEW},
+                held={"AGENTS.md": "destination's own\n"},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("CLAUDE.md", "agents-md-exists")],
+            )
+            self.assertIn("AGENTS.md", ownership_paths(fixture))
+            self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
+
     def test_a_destination_edited_root_file_merges_into_the_renamed_one(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = Fixture(

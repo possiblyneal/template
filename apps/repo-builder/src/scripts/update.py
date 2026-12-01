@@ -215,6 +215,7 @@ def rename_legacy_instruction_files(
                     "reason": "agents-md-exists",
                 }
             )
+            follow_instruction_rename(destination, old_path, path)
             continue
         run_git(destination, "mv", "--", old_path, path)
         follow_instruction_rename(destination, old_path, path)
@@ -586,7 +587,6 @@ def apply_update(arguments: argparse.Namespace) -> dict[str, object]:
                     removed.append(
                         {"path": path, "action": "move", "old_path": old_path}
                     )
-                    follow_instruction_rename(destination, old_path, path)
                 continue
             reason = merged
         if reason:
@@ -603,13 +603,19 @@ def apply_update(arguments: argparse.Namespace) -> dict[str, object]:
         applied.setdefault(landed["action"], []).append(landed["path"])
         if landed["action"] not in ("write", "already-current"):
             removed.append(landed)
-        if landed["action"] == "move":
-            follow_instruction_rename(destination, landed["old_path"], landed["path"])
         lost = landed.get("old_path", landed["path"])
         if lost.startswith(AUTOMATION_PREFIX) and (
             refused or change.get("destination_state") == "modified"
         ):
             discarded.append(landed)
+    # Whether the move landed or was left for the flow, the file ends under
+    # the new name, and an entry still naming the old one would leave it
+    # product-owned to the next update.
+    for change in changes:
+        if "old_path" in change:
+            follow_instruction_rename(
+                destination, str(change["old_path"]), str(change["path"])
+            )
     left_paths = {entry["path"] for entry in left}
     pending = {
         str(change["old_path"])
