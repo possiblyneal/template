@@ -62,7 +62,7 @@
 * @REPLACE-CODE-OWNER
 
 # Ownership per path, for when more than one person owns something. Uncomment
-# and adjust -- these mirror the layout in the root CLAUDE.md. Every one of
+# and adjust -- these mirror the layout in the root AGENTS.md. Every one of
 # them must stay below the catch-all above to take effect.
 #
 # /apps/      @org/team-name

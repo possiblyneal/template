@@ -99,15 +99,15 @@ assert_state() {
 
 # A fixture whose trees agree, which every case then breaks in exactly one way:
 # one workflow in each .github/, and the scripts tree the harness copied in
-# mirrored into the payload. The root alone holds scripts/CLAUDE.md, as this
+# mirrored into the payload. The root alone holds scripts/AGENTS.md, as this
 # repository's does, so every passing case also exercises that exception.
 parity_fixture() {
   fixture "$1"
   record_file
   mirror workflows/ci.yml
   cp -r "$work/scripts" "$work/$payload_root/"
-  rm -f "$work/$payload_root/scripts/CLAUDE.md"
-  write scripts/CLAUDE.md
+  rm -f "$work/$payload_root/scripts/AGENTS.md"
+  write scripts/AGENTS.md
 }
 
 echo "payload-parity-test"
@@ -248,11 +248,11 @@ assert_fails "scripts/new-check is in the payload and not in the root"
 
 # The root-only exception is one-sided: it lets the root hold the file the
 # payload lacks, not the payload hold one the root lacks.
-parity_fixture "scripts/CLAUDE.md may not be payload-only"
-rm "$work/scripts/CLAUDE.md"
-write "$payload_root/scripts/CLAUDE.md"
+parity_fixture "scripts/AGENTS.md may not be payload-only"
+rm "$work/scripts/AGENTS.md"
+write "$payload_root/scripts/AGENTS.md"
 audit
-assert_fails "scripts/CLAUDE.md is in the payload and not in the root"
+assert_fails "scripts/AGENTS.md is in the payload and not in the root"
 
 # The state every repository generated from the payload is in: it carries this
 # script and has no second tree, which is not-applicable rather than a pass.

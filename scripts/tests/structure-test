@@ -63,7 +63,7 @@ echo "structure-test"
 
 fixture "a minimal compliant repository passes"
 declare_unit billing
-write CLAUDE.md
+write AGENTS.md
 write apps/billing/src/main.py
 write docs/adrs/0001-a-decision.md
 assert_passes
@@ -422,7 +422,7 @@ write apps/billing/src/payload/apps/other/.unit.json '{ "schema_version": 1, "ru
 assert_passes
 
 fixture "a repository with no units has no declaration to require"
-write CLAUDE.md
+write AGENTS.md
 write docs/adrs/0001-a-decision.md
 assert_passes
 
@@ -585,8 +585,8 @@ else
   fail "expected unavailable, got: $output"
 fi
 
-fixture "CLAUDE.md prose length does not produce structure findings or advisories"
-awk 'BEGIN { for (i = 0; i < 1000; i++) printf "long prose "; print "end" }' > "$work/CLAUDE.md"
+fixture "AGENTS.md prose length does not produce structure findings or advisories"
+awk 'BEGIN { for (i = 0; i < 1000; i++) printf "long prose "; print "end" }' > "$work/AGENTS.md"
 if audit && ! grep -qi advisory "$work/.audit-output"; then
   pass
 else

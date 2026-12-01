@@ -772,7 +772,7 @@ def unit_root(path: str) -> str | None:
 def resolves_locally(path: str, matched: str, tracked: set[str]) -> bool:
     """Whether a mention names a tracked file from where it is written.
 
-    A relative import such as `./db.js`, or a unit's own CLAUDE.md naming
+    A relative import such as `./db.js`, or a unit's own AGENTS.md naming
     `src/db.js`, moved with what it names and is correct as it stands.
     """
     bases = [posixpath.dirname(path), unit_root(path)]

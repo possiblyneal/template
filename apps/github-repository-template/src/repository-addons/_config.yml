@@ -40,4 +40,4 @@ exclude:
   - tests/
   - tmp/
   - tools/
-  - CLAUDE.md
+  - AGENTS.md

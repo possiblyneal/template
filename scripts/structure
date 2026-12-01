@@ -23,7 +23,7 @@ if [[ "${1:-}" == --guide ]]; then
 
 - Root holds only `apps/`, `docs/`, `libs/`, `scripts/`, `tests/`, `tools/`, `deploy/`, `assets/`, `config/`, `examples/`, `vendor/`, `tmp/`, the toolchain folders below, and the dot-folders
   `.claude/`, `.github/`, `.devcontainer/`.
-- Root files are permitted by name: the shipped dotfiles, `CLAUDE.md`, `GLOSSARY.md`, `GLOSSARY-MAP.md`, `.gitmodules`, `.structure-allow`, `.repo-template.json`, adopted addons, each language's root
+- Root files are permitted by name: the shipped dotfiles, `AGENTS.md`, `GLOSSARY.md`, `GLOSSARY-MAP.md`, `.gitmodules`, `.structure-allow`, `.repo-template.json`, adopted addons, each language's root
   manifests and lockfiles, and `.clang-format` and `.clang-tidy`. Any other root file or folder needs an entry in `.structure-allow`.
 - `apps/<unit>/` is one unit: the smallest piece delivered on its own. Its code goes in `apps/<unit>/src/`. Nothing sits directly in `apps/`.
 - Split a unit into domains only for distinct business areas: `apps/<unit>/<domain>/src/`. A unit has `src/` or domains, never both. Domains do not nest.
@@ -84,7 +84,7 @@ root_folders=(
 # is where a repository records the rest.
 root_files=(
   # Shipped by the template payload.
-  CLAUDE.md .commitlintrc.yaml .env .gitattributes .gitignore .mcp.json
+  AGENTS.md .commitlintrc.yaml .env .gitattributes .gitignore .mcp.json
   .pre-commit-config.yaml .worktreeinclude
 
   # Written into a repository when it is generated from the template.

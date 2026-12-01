@@ -35,6 +35,7 @@ OWNERSHIP = [
     {"path": ".github/**", "mode": "managed"},
     {"path": "docs/**", "mode": "managed"},
     {"path": "apps/**", "mode": "product"},
+    {"path": "CLAUDE.md", "mode": "managed"},
 ]
 
 
@@ -678,6 +679,97 @@ class DependabotDerivationTests(unittest.TestCase):
 
             watched = [p for p in result["dependabot"]["watched"] if p[0] == "cargo"]
             self.assertEqual(watched, [["cargo", "/"], ["cargo", "/crates/a"]])
+
+
+class InstructionFileRenameTests(unittest.TestCase):
+    """Claude Code reads `AGENTS.md` only where no `CLAUDE.md` exists above it."""
+
+    def test_a_destination_edited_root_file_merges_into_the_renamed_one(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES},
+                {"AGENTS.md": TEMPLATE_EDIT},
+                moves={"CLAUDE.md": "AGENTS.md"},
+                held={"CLAUDE.md": DESTINATION_EDIT},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(result["left"], [])
+            self.assertEqual(
+                (fixture.destination / "AGENTS.md").read_text(), BOTH_EDITS
+            )
+            self.assertFalse((fixture.destination / "CLAUDE.md").exists())
+            self.assertEqual(result["applied_paths"]["merge"], ["AGENTS.md"])
+            self.assertEqual(
+                result["removed"],
+                [{"path": "AGENTS.md", "action": "move", "old_path": "CLAUDE.md"}],
+            )
+            rules = json.loads(
+                (fixture.destination / ".repo-template.json").read_text()
+            )["ownership"]
+            self.assertIn({"path": "AGENTS.md", "mode": "managed"}, rules)
+            self.assertNotIn({"path": "CLAUDE.md", "mode": "managed"}, rules)
+
+    def test_an_overlapping_edit_to_the_renamed_root_file_is_left_conflicted(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES},
+                {"AGENTS.md": TEMPLATE_EDIT},
+                moves={"CLAUDE.md": "AGENTS.md"},
+                held={"CLAUDE.md": "ONE\ndestination\n"},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("AGENTS.md", "conflicted")],
+            )
+            self.assertEqual(
+                (fixture.destination / "CLAUDE.md").read_text(), "ONE\ndestination\n"
+            )
+
+    def test_product_owned_nested_files_are_renamed_in_place(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"scripts/tool": OLD},
+                {"scripts/tool": NEW},
+                held={
+                    "apps/web/CLAUDE.md": "web\n",
+                    "docs/CLAUDE.md": "docs\n",
+                    ".claude/CLAUDE.md": "dot\n",
+                    "apps/web/vendor/lib/CLAUDE.md": "third party\n",
+                    "apps/api/CLAUDE.md": "api\n",
+                    "apps/api/AGENTS.md": "already\n",
+                },
+            )
+
+            result = fixture.command("apply")
+
+            for old in ("apps/web", "docs", ".claude"):
+                self.assertFalse((fixture.destination / old / "CLAUDE.md").exists())
+                self.assertTrue((fixture.destination / old / "AGENTS.md").exists())
+            self.assertEqual(
+                (fixture.destination / "apps/web/AGENTS.md").read_text(), "web\n"
+            )
+            self.assertTrue(
+                (fixture.destination / "apps/web/vendor/lib/CLAUDE.md").exists()
+            )
+            self.assertEqual(
+                sorted(entry["old_path"] for entry in result["removed"]),
+                [".claude/CLAUDE.md", "apps/web/CLAUDE.md", "docs/CLAUDE.md"],
+            )
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("apps/api/CLAUDE.md", "agents-md-exists")],
+            )
+            self.assertEqual(fixture.staged()["apps/web/AGENTS.md"], "R100")
 
 
 class ApplyEdgeTests(unittest.TestCase):
@@ -2064,8 +2156,8 @@ class ReportTests(unittest.TestCase):
         self.records("alpha")
         self.records("beta")
         for name, merged in (
-            ("alpha", ["CLAUDE.md"]),
-            ("beta", ["CLAUDE.md", "scripts/a"]),
+            ("alpha", ["AGENTS.md"]),
+            ("beta", ["AGENTS.md", "scripts/a"]),
         ):
             record = Path(f"{self.destination(name)}.apply.json")
             apply = json.loads(record.read_text())
@@ -2076,7 +2168,7 @@ class ReportTests(unittest.TestCase):
 
         self.assertEqual(written["slots"], [])
         self.assertIn(
-            "- Preserved/Merged/Conflicted: merged `CLAUDE.md` (all); "
+            "- Preserved/Merged/Conflicted: merged `AGENTS.md` (all); "
             "`scripts/a` (owner/beta)",
             report.splitlines(),
         )

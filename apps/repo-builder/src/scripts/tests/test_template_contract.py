@@ -1,4 +1,4 @@
-"""Keep the payload CLAUDE.md's Template Contract true to the payload's code.
+"""Keep the payload AGENTS.md's Template Contract true to the payload's code.
 
 The contract is the only description of the layout a generated repository's
 agent reads, and it restates lists that `scripts/structure` holds as code. When
@@ -22,7 +22,7 @@ from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[5]
 PAYLOAD = REPOSITORY_ROOT / "apps/github-repository-template/src/base-repo"
-CONTRACT = PAYLOAD / "CLAUDE.md"
+CONTRACT = PAYLOAD / "AGENTS.md"
 STRUCTURE = PAYLOAD / "scripts/structure"
 
 CODE_SPAN = re.compile(r"`([^`]+)`")

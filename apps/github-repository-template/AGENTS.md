@@ -57,10 +57,10 @@ See `.github/dependabot.yml`'s header for the manifest mapping.
   The dev container schema allows comments, but the hook requires strict JSON.
 - **Root-only hooks:** Keep `addon-adoption` and `reference-assertions` here; their inputs never reach a destination.
   Ship `payload-parity` in both configs; it reports `not-applicable` until a repository holds a payload of its own.
-- **Scripts contract:** Keep `scripts/CLAUDE.md` root-only.
+- **Scripts contract:** Keep `scripts/AGENTS.md` root-only.
   It is the sole expected difference under `scripts/`; `scripts/payload-parity` reports other differences and fails until they are fixed.
   Destinations build their own child contracts.
-- **Template Contract:** In `src/base-repo/CLAUDE.md`, put Layout under Contracts and Commands under Commands & Verification. Put repository-specific rules above each shared subsection. Both contracts point to `scripts/structure --guide` for detailed layout rules. `contract-eval` strips the shared subsections from its bare fixture while retaining the six top-level headings and any local content above them.
+- **Template Contract:** In `src/base-repo/AGENTS.md`, put Layout under Contracts and Commands under Commands & Verification. Put repository-specific rules above each shared subsection. Both contracts point to `scripts/structure --guide` for detailed layout rules. `contract-eval` strips the shared subsections from its bare fixture while retaining the six top-level headings and any local content above them.
   Update a changed rule in both in the same commit.
   Merge template updates into root Commands and Layout instead of adding a second contract section.
   Keep the payload's four common commands and point to `ls scripts/` for the rest.
@@ -79,7 +79,7 @@ See `.github/dependabot.yml`'s header for the manifest mapping.
   Generation provides the local file, but later clones do not inherit it.
 - **Agent surfaces:** Ship `.mcp.json` and the `.claude/` subdirectories without rules or tooling; personal hooks, rules, output styles, and skills live in `~/.claude`.
   Force-track the `.claude/` scaffold here so it ships, but keep it ignored in destinations.
-  Track `CLAUDE.md` at every scope in destinations: it is the contract, not a shim.
+  Track `AGENTS.md` at every scope in destinations: it is the contract, not a shim. Never add a `CLAUDE.md`: it hides every `AGENTS.md` from Claude Code.
 
 ## Work Guidance
 
@@ -100,4 +100,4 @@ Prefer explicit failure over silent omission in generated repositories. Keep `pa
 
 ## Child Index
 
-None for this app. `src/base-repo/CLAUDE.md` addresses a generated repository, not this checkout.
+None for this app. `src/base-repo/AGENTS.md` addresses a generated repository, not this checkout.

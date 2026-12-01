@@ -20,7 +20,7 @@ SPEC.loader.exec_module(preflight)
 
 # Supplied on every call rather than on the ones that commit: a hand commit is
 # the only kind that falls back to ambient git config, and a CI runner has none.
-# ../../../CLAUDE.md Work Guidance holds the rule and why.
+# ../../../AGENTS.md Work Guidance holds the rule and why.
 GIT_IDENTITY = (
     "-c",
     "user.name=Repo Builder Test",
@@ -74,7 +74,7 @@ class PreflightUnitTests(unittest.TestCase):
     def test_a_root_file_needs_its_own_rule_to_be_managed(self) -> None:
         """No directory pattern reaches a bare root file.
 
-        `CLAUDE.md` is the instructions every agent session in a destination
+        `AGENTS.md` is the instructions every agent session in a destination
         reads, and the broadest managed patterns the manifest carries leave it
         product-owned -- so an update skips it and reports success, and the
         template can never correct it anywhere. Naming it is the whole fix.
@@ -85,14 +85,14 @@ class PreflightUnitTests(unittest.TestCase):
         ]
 
         self.assertEqual(
-            preflight.classify_path("CLAUDE.md", directories), ("product", None)
+            preflight.classify_path("AGENTS.md", directories), ("product", None)
         )
         self.assertEqual(
             preflight.classify_path(
-                "CLAUDE.md",
-                [*directories, preflight.OwnershipRule("CLAUDE.md", "managed", 2)],
+                "AGENTS.md",
+                [*directories, preflight.OwnershipRule("AGENTS.md", "managed", 2)],
             ),
-            ("managed", "CLAUDE.md"),
+            ("managed", "AGENTS.md"),
         )
 
     def test_unmatched_path_is_product_owned(self) -> None:
@@ -234,11 +234,11 @@ class PreflightUnitTests(unittest.TestCase):
         self.assertEqual(
             preflight.unmatched_overrides(
                 changes,
-                {"scripts/legacy": "kept", "CLAUDE.md": "kept"},
+                {"scripts/legacy": "kept", "AGENTS.md": "kept"},
                 {"scripts/check", "scripts/legacy"},
             ),
             [
-                {"path": "CLAUDE.md", "reason": "kept", "state": "expired"},
+                {"path": "AGENTS.md", "reason": "kept", "state": "expired"},
                 {"path": "scripts/legacy", "reason": "kept", "state": "unreached"},
             ],
         )
@@ -280,29 +280,29 @@ class PreflightUnitTests(unittest.TestCase):
     def test_a_malformed_override_names_the_offending_entry(self) -> None:
         cases = {
             "manifest.generation.overrides must be an array": {"overrides": {}},
-            r"overrides\[0\] must be an object": {"overrides": ["CLAUDE.md"]},
+            r"overrides\[0\] must be an object": {"overrides": ["AGENTS.md"]},
             r"overrides\[0\]\.path must be a non-empty string": {
                 "overrides": [{"reason": "kept"}]
             },
             r"overrides\[1\]\.path must be a non-empty string": {
                 "overrides": [
-                    {"path": "CLAUDE.md", "reason": "kept"},
+                    {"path": "AGENTS.md", "reason": "kept"},
                     {"path": "  ", "reason": "kept"},
                 ]
             },
             r"overrides\[0\]\.reason must be a non-empty string": {
-                "overrides": [{"path": "CLAUDE.md"}]
+                "overrides": [{"path": "AGENTS.md"}]
             },
             r"overrides\[1\]\.reason must be a non-empty string": {
                 "overrides": [
-                    {"path": "CLAUDE.md", "reason": "kept"},
+                    {"path": "AGENTS.md", "reason": "kept"},
                     {"path": "scripts/check", "reason": "   "},
                 ]
             },
-            "duplicate path: CLAUDE.md": {
+            "duplicate path: AGENTS.md": {
                 "overrides": [
-                    {"path": "CLAUDE.md", "reason": "kept"},
-                    {"path": "CLAUDE.md", "reason": "kept again"},
+                    {"path": "AGENTS.md", "reason": "kept"},
+                    {"path": "AGENTS.md", "reason": "kept again"},
                 ]
             },
         }
@@ -854,7 +854,7 @@ class RetrofitTests(unittest.TestCase):
         (destination / "scripts").mkdir(parents=True)
         (destination / "data").mkdir()
         (destination / "docs" / "adrs").mkdir(parents=True)
-        (destination / "CLAUDE.md").write_text("the destination's own contract\n")
+        (destination / "AGENTS.md").write_text("the destination's own contract\n")
         (destination / "README.md").write_text("legacy service\n")
         (destination / ".gitignore").write_text("docs/adrs/0000-template.md\n")
         (destination / "scripts" / "check").write_text("#!/bin/sh\nexit 0\n")
@@ -865,7 +865,7 @@ class RetrofitTests(unittest.TestCase):
 
         git("init", "-q", "--initial-branch=master", str(destination))
         git("remote", "add", "origin", self.NAMED, cwd=destination)
-        git("add", "CLAUDE.md", "README.md", ".gitignore", cwd=destination)
+        git("add", "AGENTS.md", "README.md", ".gitignore", cwd=destination)
         git("commit", "-q", "-m", "chore: years of work", cwd=destination)
         fixture["destination"] = str(destination)
         return fixture
@@ -888,6 +888,23 @@ class RetrofitTests(unittest.TestCase):
             check=False,
         )
 
+    def test_retrofit_reports_a_legacy_instruction_file_as_the_payloads_collision(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self._fixture(directory)
+            destination = Path(fixture["destination"])
+            git("mv", "AGENTS.md", "CLAUDE.md", cwd=destination)
+            git("commit", "-q", "-m", "chore: old name", cwd=destination)
+
+            report = json.loads(self._preflight(fixture).stdout)
+
+            self.assertIn(
+                {"path": "AGENTS.md", "tracked": True, "held_as": "CLAUDE.md"},
+                report["collisions"],
+            )
+            self.assertNotIn("AGENTS.md", report["absent_paths"])
+
     def test_retrofit_reports_collisions_without_deciding_them(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = self._fixture(directory)
@@ -899,7 +916,7 @@ class RetrofitTests(unittest.TestCase):
             self.assertEqual(
                 report["collisions"],
                 [
-                    {"path": "CLAUDE.md", "tracked": True},
+                    {"path": "AGENTS.md", "tracked": True},
                     {"path": "docs/adrs/0000-template.md", "tracked": False},
                     {"path": "scripts/check", "tracked": False},
                 ],
@@ -918,7 +935,7 @@ class RetrofitTests(unittest.TestCase):
             self.assertEqual(
                 report["payload_paths"],
                 [
-                    "CLAUDE.md",
+                    "AGENTS.md",
                     "docs/adrs/0000-template.md",
                     "scripts/check",
                     "scripts/legacy",
@@ -944,7 +961,7 @@ class RetrofitTests(unittest.TestCase):
                 [path for path in report["payload_paths"] if path not in colliding],
             )
             self.assertTrue(colliding)
-            self.assertNotIn("CLAUDE.md", report["absent_paths"])
+            self.assertNotIn("AGENTS.md", report["absent_paths"])
             self.assertIn("scripts/legacy", report["absent_paths"])
 
     def test_retrofit_absent_paths_is_the_whole_payload_when_nothing_collides(
@@ -959,12 +976,12 @@ class RetrofitTests(unittest.TestCase):
             fixture = self._fixture(directory)
             destination = Path(fixture["destination"])
             for colliding in (
-                "CLAUDE.md",
+                "AGENTS.md",
                 "docs/adrs/0000-template.md",
                 "scripts/check",
             ):
                 (destination / colliding).unlink()
-            git("rm", "-q", "--cached", "CLAUDE.md", cwd=destination)
+            git("rm", "-q", "--cached", "AGENTS.md", cwd=destination)
             git("commit", "-q", "-m", "chore: drop the colliding path", cwd=destination)
 
             report = json.loads(self._preflight(fixture).stdout)

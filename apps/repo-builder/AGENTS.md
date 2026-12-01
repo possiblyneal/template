@@ -69,16 +69,18 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
     - an absent add;
     - an expired override;
     - a deletion the destination already made;
-    - a `modified` path whose status is a modification and whose three-way merge is clean, written as action `merge`;
+    - a `modified` path whose status is a modification or a rename and whose three-way merge is clean, written as action `merge` (a rename also in `removed` as a move);
+    - every other tracked `CLAUDE.md`, renamed to `AGENTS.md` in place as a move (`vendor/` trees excepted), with the manifest's `CLAUDE.md` ownership and override entries following;
     - every `.github/` path in the delta, plus `codeql.yml` unless the record omitted it by choice;
     - `dependabot.yml` — as the payload's file with the ecosystem entries derived from the destination's tracked manifests appended, staged.
 
     It skips overridden paths except under `.github/`, whose entry it lands over, counts as discarded, and reports under `refused_overrides` with the path the entry records (a `.github/` entry outside
     the delta is reported there too, not under `unmatched_overrides`). It lists the rest under `left` with a reason for the flow to reconcile by hand:
     - `conflicted` — a merge with overlapping edits;
-    - `modified` — a deletion, rename, symlink or a file `git merge-file` cannot run;
+    - `modified` — a deletion, a symlink, a rename whose new name the destination already holds, or a file `git merge-file` cannot run;
     - `absent`;
     - `product-owned` — including a rename whose old path is product-owned;
+    - `agents-md-exists` — a tracked `CLAUDE.md` whose folder already holds `AGENTS.md`;
     - `codeql-omitted-by-choice`.
 
     A path the ignore file excludes is written to disk and not staged.
@@ -191,7 +193,7 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
 - `src/scripts/tests/` — the pytest suite over `preflight.py`, `retrofit.py`, `update.py`, `generate.py`, `orca_icon.py` (against a fake runtime socket) and `src/evals/verify_fixture.py`'s retrofit
   grading and handover tool check, plus four checks that are not about this unit's code:
   - `test_addon_adoption.py` — on the template payload.
-  - `test_template_contract.py` — on whether the payload `CLAUDE.md`'s Template Contract lists what the payload's `scripts/structure` enforces and names scripts the payload ships.
+  - `test_template_contract.py` — on whether the payload `AGENTS.md`'s Template Contract lists what the payload's `scripts/structure` enforces and names scripts the payload ships.
   - `test_reference_assertions.py` — on whether `src/references/` still describes a payload that exists and whether every payload path is reached by an ownership rule.
   - `test_pytest_sandbox.py` — on whether the payload's `scripts/libs/pytest_sandbox.py` fails a fixed-path write and passes `tmp_path`, `tempfile` and `shared_state` ones, serially and under xdist.
 

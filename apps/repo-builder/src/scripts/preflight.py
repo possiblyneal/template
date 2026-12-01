@@ -18,6 +18,10 @@ from urllib.parse import urlparse
 SCHEMA_VERSION = 1
 FULL_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 VALID_MODES = {"managed", "product"}
+# Claude Code reads AGENTS.md only where no CLAUDE.md exists at or above the
+# working directory, so a repository must never hold both names.
+INSTRUCTION_FILE = "AGENTS.md"
+LEGACY_INSTRUCTION_FILE = "CLAUDE.md"
 ADDON_PAIRS = {
     "CONTRIBUTORS.md": ".all-contributorsrc",
     ".all-contributorsrc": "CONTRIBUTORS.md",
@@ -496,6 +500,10 @@ def parse_name_status(
         new_path = new_source.removeprefix(prefix)
         candidate_path = old_path if status.startswith("D") else new_path
         mode, rule = classify_path(candidate_path, rules)
+        if rule is None and status.startswith("R"):
+            # A destination's rules predate the new name, so a rename into a
+            # path they do not reach keeps the old path's ownership.
+            mode, rule = classify_path(old_path, rules)
         change: dict[str, object] = {
             "status": status,
             "path": candidate_path,
@@ -1081,6 +1089,11 @@ def collision(
     """
     if path in present:
         return {"path": path, "tracked": path in tracked}
+    # The payload's instruction file was named CLAUDE.md before AGENTS.md; a
+    # destination still holding the old name has the same file to dispose.
+    legacy = str(PurePosixPath(path).with_name(LEGACY_INSTRUCTION_FILE))
+    if PurePosixPath(path).name == INSTRUCTION_FILE and legacy in present:
+        return {"path": path, "tracked": legacy in tracked, "held_as": legacy}
     for parent in PurePosixPath(path).parents:
         ancestor = str(parent)
         if ancestor in present:

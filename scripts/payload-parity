@@ -35,10 +35,10 @@ record_file=".repo-template.json"
 # both copies; a repository with no payload has no such directory to name.
 content_exceptions=".github/dependabot.yml"
 
-# A root file the payload deliberately lacks. scripts/CLAUDE.md is the one: it
-# documents this repository's scripts, and the payload's root CLAUDE.md is what
+# A root file the payload deliberately lacks. scripts/AGENTS.md is the one: it
+# documents this repository's scripts, and the payload's root AGENTS.md is what
 # a generated repository reads instead.
-root_only="scripts/CLAUDE.md"
+root_only="scripts/AGENTS.md"
 
 # A payload file the root deliberately dropped. The record is
 # .repo-template.json's generation.features, where the resolution is already

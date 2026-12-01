@@ -47,7 +47,7 @@ def write_record(
         "generation": {"features": features or {}, "overrides": overrides or []},
         "ownership": [
             {"path": ".repo-template.json", "mode": "managed"},
-            {"path": "CLAUDE.md", "mode": "managed"},
+            {"path": "AGENTS.md", "mode": "managed"},
             {"path": "scripts/**", "mode": "managed"},
             {"path": "apps/**", "mode": "product"},
             {"path": "docs/**", "mode": "product"},
@@ -2319,7 +2319,7 @@ PROOFS = {
         "identical": 61,
         "total": 63,
         "differing": [
-            {"path": "CLAUDE.md", "class": "merged", "ignored": False},
+            {"path": "AGENTS.md", "class": "merged", "ignored": False},
             {"path": "scripts/check", "class": "extended", "ignored": False},
         ],
         "missing": [],
@@ -2503,7 +2503,7 @@ class ReportTests(unittest.TestCase):
                     "docs/adr/0001-one-ledger.md deleted"
                 ),
                 (
-                    "- Authored surface: CLAUDE.md (merged), scripts/check (extended), "
+                    "- Authored surface: AGENTS.md (merged), scripts/check (extended), "
                     ".repo-template.json, docs/adrs/0001-one-ledger.md, "
                     "apps/ledger/tests/test_rates.py "
                     "(moved from tests/test_rates.py, +1/-0)"
@@ -3244,7 +3244,7 @@ class RecordedLinesTests(unittest.TestCase):
                 "- Applied: 58 payload paths, written because the destination lacked them",
                 "- Preserved: .gitignore",
                 (
-                    "- Merged: CLAUDE.md; [[FILL: merged: the payload change and the "
+                    "- Merged: AGENTS.md; [[FILL: merged: the payload change and the "
                     "destination text each carries]]"
                 ),
                 "- Conflicted: none",
@@ -3402,7 +3402,7 @@ class PullRequestBodyTests(unittest.TestCase):
             self.assertIn("lint               pass             ruff", body)
             self.assertIn(
                 "- Deletes or overwrites existing data: yes — deleted: "
-                "docs/adr/0001-one-ledger.md; merged over: CLAUDE.md; "
+                "docs/adr/0001-one-ledger.md; merged over: AGENTS.md; "
                 "replaced by the payload: README.md",
                 body,
             )

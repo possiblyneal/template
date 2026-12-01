@@ -113,24 +113,28 @@ def merge_payload(
     target: str,
     subtree: str,
     path: str,
+    old_path: str | None = None,
 ) -> str:
     """Three-way merge a modified path: the old payload, the destination, the new.
 
     Returns `merge` once the clean result is written, `conflicted` for
     overlapping edits, and `modified` where `git merge-file` cannot run, as on
     a binary file, or where either side is a symlink, whose bytes are a link
-    target rather than content. Only a clean merge writes.
+    target rather than content. Only a clean merge writes. For a renamed path,
+    `old_path` is where the old payload and the destination hold the file; the
+    result is written at `path` and the old name removed.
     """
+    held = old_path or path
     modes = {
-        payload_mode(template_repo, commit, subtree, path)
-        for commit in (recorded, target)
+        payload_mode(template_repo, recorded, subtree, held),
+        payload_mode(template_repo, target, subtree, path),
     }
-    if (destination / path).is_symlink() or SYMLINK in modes:
+    if (destination / held).is_symlink() or SYMLINK in modes:
         return "modified"
     with tempfile.TemporaryDirectory() as scratch:
         base, current, other = (Path(scratch) / name for name in ("base", "cur", "new"))
-        base.write_bytes(blob_bytes(template_repo, f"{recorded}:{subtree}/{path}"))
-        current.write_bytes((destination / path).read_bytes())
+        base.write_bytes(blob_bytes(template_repo, f"{recorded}:{subtree}/{held}"))
+        current.write_bytes((destination / held).read_bytes())
         other.write_bytes(blob_bytes(template_repo, f"{target}:{subtree}/{path}"))
         merged = subprocess.run(
             ["git", "merge-file", "-p", str(current), str(base), str(other)],
@@ -140,6 +144,8 @@ def merge_payload(
     if merged.returncode == 0:
         mode = payload_mode(template_repo, target, subtree, path)
         write_content(destination, path, merged.stdout, mode)
+        if held != path:
+            remove(destination, held)
         return "merge"
     return "conflicted" if 1 <= merged.returncode <= 127 else "modified"
 
@@ -150,6 +156,70 @@ def remove(destination: Path, path: str) -> None:
         run_git(destination, "rm", "-q", "-f", "--", path)
     else:
         (destination / path).unlink(missing_ok=True)
+
+
+def follow_instruction_rename(destination: Path, old_path: str, path: str) -> None:
+    """Carry a moved instruction file's name into the manifest's `"path"` values.
+
+    The destination's ownership rules and overrides name `CLAUDE.md`; left as
+    they are, the next update finds `AGENTS.md` unmatched, hence product-owned,
+    and lands no payload change to it.
+    """
+    if (old_path, path) != (
+        posixpath.join(posixpath.dirname(old_path), preflight.LEGACY_INSTRUCTION_FILE),
+        posixpath.join(posixpath.dirname(old_path), preflight.INSTRUCTION_FILE),
+    ):
+        return
+    manifest = destination / MANIFEST
+    text = manifest.read_text(encoding="utf-8")
+    renamed = re.sub(
+        rf'("path"\s*:\s*"){re.escape(old_path)}(")',
+        lambda m: f"{m[1]}{path}{m[2]}",
+        text,
+    )
+    if renamed != text:
+        manifest.write_text(renamed, encoding="utf-8")
+        stage(destination, MANIFEST)
+
+
+def rename_legacy_instruction_files(
+    destination: Path, pending: set[str]
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Rename each tracked `CLAUDE.md` to `AGENTS.md`, returning (moved, left).
+
+    Claude Code reads `AGENTS.md` only where no `CLAUDE.md` exists at or above
+    the working directory, so one left behind hides the contract. Vendored
+    trees are third-party text kept verbatim. A directory already holding an
+    `AGENTS.md` is left for the flow: two files cannot both keep their text.
+    A path in `pending` is the old name of a delta rename left for the flow,
+    whose three-way read needs it where it is.
+    """
+    moved: list[dict[str, str]] = []
+    left: list[dict[str, str]] = []
+    tracked = set(preflight.nul_fields(destination, "ls-files", "-z"))
+    for old_path in sorted(tracked):
+        parts = old_path.split("/")
+        if (
+            parts[-1] != preflight.LEGACY_INSTRUCTION_FILE
+            or "vendor" in parts[:-1]
+            or old_path in pending
+        ):
+            continue
+        path = posixpath.join(posixpath.dirname(old_path), preflight.INSTRUCTION_FILE)
+        if path in tracked or (destination / path).exists():
+            left.append(
+                {
+                    "path": old_path,
+                    "status": "R",
+                    "destination_state": "modified",
+                    "reason": "agents-md-exists",
+                }
+            )
+            continue
+        run_git(destination, "mv", "--", old_path, path)
+        follow_instruction_rename(destination, old_path, path)
+        moved.append({"path": path, "action": "move", "old_path": old_path})
+    return moved, left
 
 
 def stale_placeholders(destination: Path) -> list[str]:
@@ -502,12 +572,21 @@ def apply_update(arguments: argparse.Namespace) -> dict[str, object]:
             refused_overrides.append(entry)
             refused = True
         reason = left_reason(change, codeql_omitted, rules)
-        if reason == "modified" and str(change["status"]) == "M":
+        status = str(change["status"])
+        old_path = str(change["old_path"]) if status.startswith("R") else None
+        if reason == "modified" and (
+            status == "M" or (old_path and not (destination / path).exists())
+        ):
             merged = merge_payload(
-                destination, template_repo, recorded, target, subtree, path
+                destination, template_repo, recorded, target, subtree, path, old_path
             )
             if merged == "merge":
                 applied.setdefault("merge", []).append(path)
+                if old_path:
+                    removed.append(
+                        {"path": path, "action": "move", "old_path": old_path}
+                    )
+                    follow_instruction_rename(destination, old_path, path)
                 continue
             reason = merged
         if reason:
@@ -524,11 +603,24 @@ def apply_update(arguments: argparse.Namespace) -> dict[str, object]:
         applied.setdefault(landed["action"], []).append(landed["path"])
         if landed["action"] not in ("write", "already-current"):
             removed.append(landed)
+        if landed["action"] == "move":
+            follow_instruction_rename(destination, landed["old_path"], landed["path"])
         lost = landed.get("old_path", landed["path"])
         if lost.startswith(AUTOMATION_PREFIX) and (
             refused or change.get("destination_state") == "modified"
         ):
             discarded.append(landed)
+    left_paths = {entry["path"] for entry in left}
+    pending = {
+        str(change["old_path"])
+        for change in changes
+        if "old_path" in change and str(change["path"]) in left_paths
+    }
+    renamed, blocked = rename_legacy_instruction_files(destination, pending)
+    for landed in renamed:
+        applied.setdefault("move", []).append(landed["path"])
+        removed.append(landed)
+    left.extend(blocked)
     dependabot = None
     if baseline is not None:
         library, old_pairs = baseline

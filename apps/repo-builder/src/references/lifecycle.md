@@ -37,7 +37,7 @@ Every built repository tracks `.repo-template.json`:
       "codeql": "omitted-by-choice"
     },
     "overrides": [
-      {"path": "CLAUDE.md", "reason": "destination keeps its own instruction file"}
+      {"path": "AGENTS.md", "reason": "destination keeps its own instruction file"}
     ],
     "superseded": [
       {"path": ".github/workflows/lint.yml", "did": "ran eslint on push", "by": "ci.yml"},
@@ -70,11 +70,13 @@ Ownership answers whether a path participates in template updates:
 
 The longest matching path wins; equal patterns are invalid. The old-to-new template delta bounds update scope. Do not edit an unrelated destination path merely because a broad ownership rule matches it. Two writes fall outside that bound: an expired override, settled under [Overridden paths](#overridden-paths), and a unit or domain `src/.gitkeep` whose `src/` now tracks other files, which `update.py apply` deletes and reports as `pruned`, since it only held an empty tree open.
 
-A root file matches no directory pattern, so `CLAUDE.md`, `.pre-commit-config.yaml`, `.commitlintrc.yaml`, `.gitattributes`, and `.gitignore` fall through to product unless named individually, and a payload fix to them would land nowhere while the update reports success. Every root file the payload adds needs a line. Every path the template ships needs an ownership rule that reaches it; verify with `classify_path` rather than assuming a directory pattern covers a root file. In this repository `test_reference_assertions.py` checks every payload path against both this repository's manifest and the canonical list.
+A root file matches no directory pattern, so `AGENTS.md`, `.pre-commit-config.yaml`, `.commitlintrc.yaml`, `.gitattributes`, and `.gitignore` fall through to product unless named individually, and a payload fix to them would land nowhere while the update reports success. Every root file the payload adds needs a line. Every path the template ships needs an ownership rule that reaches it; verify with `classify_path` rather than assuming a directory pattern covers a root file. In this repository `test_reference_assertions.py` checks every payload path against both this repository's manifest and the canonical list.
 
 Reaching a path is not managing it. `.env` is named and **product**: the payload ships an empty one so the file exists, and a destination's copy is the destination's. Naming it makes that a decision rather than the default an added payload path would inherit.
 
-The root `CLAUDE.md` is managed and merged, not overwritten: the destination writes its own instructions into the same file, so an update reconciles the template's change with them and stops only where both say different things about the same rule. A file written that way is `merged` in the update's classification, not overridden: it records no entry and stays managed.
+A destination's rules predate a new name, so a delta rename into a path they do not reach keeps the old path's ownership, and `update.py apply` renames the manifest's own `CLAUDE.md` entries to `AGENTS.md` when it moves the instruction file. Claude Code ignores `AGENTS.md` wherever a `CLAUDE.md` exists at or above the working directory, so an update also renames every tracked `CLAUDE.md` outside the delta, product-owned ones included: the third write outside the delta bound, after expiry and pruning.
+
+The root `AGENTS.md` is managed and merged, not overwritten: the destination writes its own instructions into the same file, so an update reconciles the template's change with them and stops only where both say different things about the same rule. A file written that way is `merged` in the update's classification, not overridden: it records no entry and stays managed.
 
 A rename or delete of a destination-modified managed file needs semantic review. Product-created files under managed directories remain untouched unless the new template introduces the same path.
 
@@ -86,7 +88,7 @@ An **overridden path** is a managed payload path a flow did not land because the
 
 ```json
 "overrides": [
-  {"path": "CLAUDE.md", "reason": "destination keeps its own instruction file"}
+  {"path": "AGENTS.md", "reason": "destination keeps its own instruction file"}
 ]
 ```
 

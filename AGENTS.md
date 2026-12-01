@@ -3,7 +3,7 @@
 This repository builds repositories for AI agents first and people second.
 
 Every repository generated from it shares one shape: the same folders, the same commands, the same checks, and the same kinds of docs in the same places. What is shared is that each file exists and
-where it sits, not what it says. The program and its files differ from one repository to the next, and so do the contents of the files that describe it: every repository has a `CLAUDE.md`, but each
+where it sits, not what it says. The program and its files differ from one repository to the next, and so do the contents of the files that describe it: every repository has an `AGENTS.md`, but each
 holds that repository's own contract.
 
 So does local configuration: every repository has a `.env`, and some fill it. An addon is part of the shape too: a repository adopts it only when it has a reason to, but once adopted it sits where it
@@ -14,7 +14,7 @@ Judge every structural decision by four questions:
 1. **Is it the same everywhere?** If a repository needs its structure to differ, that's a gap in the template. Fix it here so every repository gets the fix, rather than letting one repository drift on
    its own.
 2. **Can an agent find it without searching?** A file's location should follow from what the file is, so the path can be predicted before anything is opened.
-3. **Does it cost fewer tokens to understand?** The nearest `CLAUDE.md`, the glossary, and one command per job should answer what would otherwise take a sweep of the tree.
+3. **Does it cost fewer tokens to understand?** The nearest `AGENTS.md`, the glossary, and one command per job should answer what would otherwise take a sweep of the tree.
 4. **Is the work as good or better?** Saving tokens never justifies a worse result. If a shortcut makes the agent's output worse, it doesn't belong here.
 
 When something is easy for an agent to navigate, a person can usually navigate it too. Where the two needs conflict, the agent's needs win.
@@ -67,7 +67,7 @@ For permission prompts, check `.claude/settings.json`, built-in protected paths,
 
 ## Layout
 
-`CLAUDE.md` files have no repository-enforced length or size limit.
+`AGENTS.md` files have no repository-enforced length or size limit.
 
 Choose the narrowest scope that owns the behavior: repository root, unit, or domain. Root `libs/` and `tests/` must span units; work specific to one unit belongs under that unit.
 
@@ -90,9 +90,9 @@ Use the GitHub Issues, `gh`, and label defaults in `/wayfinder`, `/triage`, and 
 
 ## Child Index
 
-Read the applicable `CLAUDE.md` chain before editing. After a meaningful change, update the contract that owns the changed behavior.
+Read the applicable `AGENTS.md` chain before editing. After a meaningful change, update the contract that owns the changed behavior.
 
-- Read `apps/github-repository-template/CLAUDE.md` before changing what ships or the reference docs that describe it.
-- Read `apps/repo-builder/CLAUDE.md` before changing the `/repo-builder` skill or the tracked link that exposes it.
-- Read `scripts/CLAUDE.md` before adding a language or changing a repository check.
-- Read `docs/CLAUDE.md` before writing an ADR, spec, plan, research record, or language ranking.
+- Read `apps/github-repository-template/AGENTS.md` before changing what ships or the reference docs that describe it.
+- Read `apps/repo-builder/AGENTS.md` before changing the `/repo-builder` skill or the tracked link that exposes it.
+- Read `scripts/AGENTS.md` before adding a language or changing a repository check.
+- Read `docs/AGENTS.md` before writing an ADR, spec, plan, research record, or language ranking.
