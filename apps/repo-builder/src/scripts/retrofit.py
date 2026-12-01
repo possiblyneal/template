@@ -565,6 +565,37 @@ def normalize(arguments: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def instructions(arguments: argparse.Namespace) -> dict[str, object]:
+    """Rename each tracked `CLAUDE.md` to `AGENTS.md` beside it, as an update does.
+
+    Claude Code reads `AGENTS.md` only where no `CLAUDE.md` exists at or above
+    the working directory. The rules are update's: vendored trees are kept,
+    and a file inside a dot folder or beside an `AGENTS.md` is left for a
+    hand merge. The manifest's entries follow each rename, so it must exist.
+    """
+    # `update` imports this module at load; importing it here avoids the cycle.
+    import update
+
+    candidate = preflight.require_git_repository(arguments.candidate, "candidate")
+    if not (candidate / update.MANIFEST).is_file():
+        raise PreflightError(
+            f"{update.MANIFEST} is missing; write the manifest before renaming"
+        )
+    moved, left = update.rename_legacy_instruction_files(candidate, set())
+    remaining = [
+        path
+        for path in nul_fields(candidate, "ls-files", "-z")
+        if posixpath.basename(path) == preflight.LEGACY_INSTRUCTION_FILE
+    ]
+    return {
+        "operation": "instructions",
+        "candidate": str(candidate),
+        "moved": moved,
+        "left": left,
+        "remaining": remaining,
+    }
+
+
 # The payload's `scripts/run` and `scripts/package` both open with this when a
 # unit has no manifest, and both exit zero.
 NO_MANIFEST = "No project manifest found"
@@ -3482,6 +3513,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     normalized.add_argument("--candidate", type=Path, required=True)
     normalized.set_defaults(handler=normalize, record="normalize")
+
+    renamed = subparsers.add_parser(
+        "instructions",
+        parents=[recorded],
+        help="rename each tracked CLAUDE.md to AGENTS.md beside it",
+    )
+    renamed.add_argument("--candidate", type=Path, required=True)
+    renamed.set_defaults(handler=instructions, record="instructions")
 
     executed = subparsers.add_parser(
         "facts", parents=[recorded], help="package and dry-run every declared unit"
