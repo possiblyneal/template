@@ -7,7 +7,7 @@ set -euo pipefail
 #
 # A tool is not a co-author, but the model is worth keeping: it is the only
 # per-commit record of what produced the change. The model comes from outside
-# this repository, from an agent-side hook, by one of two routes.
+# this repository, from an agent-side hook, by one of three routes.
 # CLAUDE_COMMIT_MODEL is the model ID exported into a git command, and wins
 # when set. Claude Code ignores an environment rewritten by a hook that grants
 # no permission (anthropics/claude-code#32060), so the hook also writes, for
@@ -26,6 +26,17 @@ set -euo pipefail
 # does not match `git commit --amend`. Matches naming different models, or a
 # change to that wrapper, insert nothing rather than guess.
 #
+# Codex needs no such matching: its shell exports CODEX_THREAD_ID and
+# CODEX_TOOL_CALL_ID, the same IDs its PreToolUse hook receives as session_id
+# and tool_use_id, so that hook writes the model ID as the first line of
+# ${XDG_CACHE_HOME:-~/.cache}/codex-commit-model/<thread id>/<call id> and
+# this reads the one entry for the running call. Either agent's shell
+# inherits the other's variables when one is started from the other, and a
+# Claude Code entry also matches a shell running `codex exec '... git ...'`,
+# so neither route's answer alone says which agent is nearer the commit. The
+# call ID does: Codex sets it per command, so the Bash tool's shell holds it
+# only when Claude Code itself runs inside that call.
+#
 # When the message has no Generated-By trailer, this inserts one from
 # whichever source it finds. With neither the author writes the trailer. An
 # --amend run by an agent is stamped like any other commit, making the agent
@@ -37,8 +48,8 @@ set -euo pipefail
 # exists so GitHub can attribute a Co-Authored-By to an account, which does not
 # apply to a Generated-By naming a model. A human co-author keeps their line.
 #
-# Without a model from either source nothing is inserted. A commit made
-# outside Claude Code carries no trailer unless its author writes one, and
+# Without a model from any source nothing is inserted. A commit made
+# outside Claude Code or Codex carries no trailer unless its author writes one, and
 # `trailer-exists` in .commitlintrc.yaml refuses it: a script that supplied
 # the trailer unconditionally would leave that rule reporting a record nothing
 # made.
@@ -137,12 +148,11 @@ matching_model() {
   printf '%s' "$found"
 }
 
-# Prints the model recorded for the command this commit runs under, or
-# nothing. /proc keeps a multi-line command intact; ps may not, which then
+# Prints the model recorded for the command the Bash tool's shell given runs,
+# or nothing. /proc keeps a multi-line command intact; ps may not, which then
 # matches nothing and leaves commitlint to refuse the commit.
 session_model() {
-  local shell cmdline
-  shell="$(claude_shell)"
+  local shell="$1" cmdline
   [[ -n "$shell" ]] || return 0
   if [[ -r "/proc/$shell/cmdline" ]]; then
     cmdline="$(tr '\0' ' ' < "/proc/$shell/cmdline"; printf x)"
@@ -150,6 +160,39 @@ session_model() {
     cmdline="$(ps -ww -o args= -p "$shell"; printf x)"
   fi
   matching_model "${cmdline%x}"
+}
+
+# Prints the model the Codex hook recorded for the running tool call, or
+# nothing. Both IDs are joined into a path, so only plain IDs are read. An
+# entry that cannot be read is no entry: a failed read here would abort the
+# commit under set -e instead of leaving it unattributed.
+codex_model() {
+  local thread="${CODEX_THREAD_ID:-}" call="${CODEX_TOOL_CALL_ID:-}" entry
+  [[ "$thread" =~ ^[A-Za-z0-9-]+$ && "$call" =~ ^[A-Za-z0-9-]+$ ]] || return 0
+  entry="${XDG_CACHE_HOME:-$HOME/.cache}/codex-commit-model/$thread/$call"
+  [[ -f "$entry" ]] || return 0
+  head -n 1 "$entry" 2>/dev/null || :
+}
+
+# Prints the model from the route of the agent nearest this commit, or
+# nothing. With both agents above it, the Bash tool's shell holding the
+# running Codex call's ID means Claude Code runs inside that call; lacking
+# it, Claude Code's shell started Codex. Without /proc that environment
+# cannot be read, and naming either model would be a guess.
+agent_model() {
+  local shell call="${CODEX_TOOL_CALL_ID:-}"
+  shell="$(claude_shell)"
+  if [[ -z "$call" ]]; then
+    session_model "$shell"
+  elif [[ -z "$shell" ]]; then
+    codex_model
+  elif [[ -r "/proc/$shell/environ" ]]; then
+    if tr '\0' '\n' < "/proc/$shell/environ" | grep -Fx "CODEX_TOOL_CALL_ID=$call" > /dev/null; then
+      session_model "$shell"
+    else
+      codex_model
+    fi
+  fi
 }
 
 # --check, at commit-msg: a Generated-By trailer must name a model ID. The
@@ -176,7 +219,7 @@ fi
 
 # A context-window suffix such as [1m] is a setting, not part of the model ID.
 model="${CLAUDE_COMMIT_MODEL:-}"
-[[ -n "$model" ]] || model="$(session_model)"
+[[ -n "$model" ]] || model="$(agent_model)"
 model="${model%%\[*}"
 
 # Claude Code's own Co-Authored-By names the model by display name. Where the
