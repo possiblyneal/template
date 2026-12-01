@@ -25,4 +25,4 @@ Run `scripts/check` to lint, format-check, type-check, test, and build the detec
 
 ## Child Index
 
-None yet. Add and index `tools/<name>/CLAUDE.md` when a tool needs its own rules.
+None yet. Add and index `tools/<name>/AGENTS.md` when a tool needs its own rules.

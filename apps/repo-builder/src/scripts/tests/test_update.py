@@ -35,6 +35,7 @@ OWNERSHIP = [
     {"path": ".github/**", "mode": "managed"},
     {"path": "docs/**", "mode": "managed"},
     {"path": "apps/**", "mode": "product"},
+    {"path": "CLAUDE.md", "mode": "managed"},
 ]
 
 
@@ -678,6 +679,432 @@ class DependabotDerivationTests(unittest.TestCase):
 
             watched = [p for p in result["dependabot"]["watched"] if p[0] == "cargo"]
             self.assertEqual(watched, [["cargo", "/"], ["cargo", "/crates/a"]])
+
+
+def ownership_paths(fixture: Fixture) -> list[str]:
+    manifest = json.loads((fixture.destination / ".repo-template.json").read_text())
+    return [rule["path"] for rule in manifest["ownership"]]
+
+
+# Ten lines whose rewrite keeps too little for git's rename detection: the
+# delta from every real destination's recorded commit reads `D CLAUDE.md`
+# and `A AGENTS.md`, never `R`.
+TEN = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n"
+TEN_REWRITTEN = "ONE\nTWO\nTHREE\nFOUR\nFIVE\nSIX\nSEVEN\neight\nnine\nten\n"
+TEN_HELD = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nTEN\n"
+TEN_MERGED = "ONE\nTWO\nTHREE\nFOUR\nFIVE\nSIX\nSEVEN\neight\nnine\nTEN\n"
+
+
+class InstructionFileRenameTests(unittest.TestCase):
+    """Claude Code reads `AGENTS.md` only where no `CLAUDE.md` exists above it."""
+
+    def test_an_undetected_rename_of_an_unmodified_root_file_moves_it(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": TEN},
+                {"CLAUDE.md": None, "AGENTS.md": TEN_REWRITTEN},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(result["left"], [])
+            self.assertEqual(
+                (fixture.destination / "AGENTS.md").read_text(), TEN_REWRITTEN
+            )
+            self.assertFalse((fixture.destination / "CLAUDE.md").exists())
+            self.assertEqual(
+                result["removed"],
+                [{"path": "AGENTS.md", "action": "move", "old_path": "CLAUDE.md"}],
+            )
+            self.assertIn("AGENTS.md", ownership_paths(fixture))
+            self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
+
+    def test_an_undetected_rename_of_an_edited_root_file_merges(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": TEN},
+                {"CLAUDE.md": None, "AGENTS.md": TEN_REWRITTEN},
+                held={"CLAUDE.md": TEN_HELD},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(result["left"], [])
+            self.assertEqual(
+                (fixture.destination / "AGENTS.md").read_text(), TEN_MERGED
+            )
+            self.assertFalse((fixture.destination / "CLAUDE.md").exists())
+            self.assertEqual(result["applied_paths"]["merge"], ["AGENTS.md"])
+            self.assertIn("AGENTS.md", ownership_paths(fixture))
+            self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
+
+    def test_a_rename_the_destination_already_made_reads_current(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": TEN},
+                {"CLAUDE.md": None, "AGENTS.md": TEN_REWRITTEN},
+                held={"CLAUDE.md": None, "AGENTS.md": TEN_REWRITTEN},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(result["left"], [])
+            self.assertEqual(result["applied_paths"]["already-current"], ["AGENTS.md"])
+            self.assertEqual(
+                result["removed"], [{"path": "CLAUDE.md", "action": "already-absent"}]
+            )
+
+    def test_a_detected_rename_the_destination_already_made_reads_current(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"scripts/old": LINES},
+                {"scripts/new": TEMPLATE_EDIT},
+                moves={"scripts/old": "scripts/new"},
+                held={"scripts/old": None, "scripts/new": TEMPLATE_EDIT},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(result["left"], [])
+            self.assertEqual(
+                result["applied_paths"]["already-current"], ["scripts/new"]
+            )
+            self.assertEqual(
+                result["removed"], [{"path": "scripts/old", "action": "already-absent"}]
+            )
+
+    def test_a_rename_the_destination_made_and_edited_is_left_modified(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": TEN},
+                {"CLAUDE.md": None, "AGENTS.md": TEN_REWRITTEN},
+                held={"CLAUDE.md": None, "AGENTS.md": TEN_HELD},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("AGENTS.md", "modified")],
+            )
+            self.assertEqual((fixture.destination / "AGENTS.md").read_text(), TEN_HELD)
+
+    def test_a_conflicted_root_rename_still_renames_the_manifest_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES},
+                {"AGENTS.md": TEMPLATE_EDIT},
+                moves={"CLAUDE.md": "AGENTS.md"},
+                held={"CLAUDE.md": "ONE\ndestination\n"},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("AGENTS.md", "conflicted")],
+            )
+            self.assertIn("AGENTS.md", ownership_paths(fixture))
+            self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
+
+    def test_a_root_rename_onto_a_held_agents_md_renames_the_manifest_entry(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES},
+                {"AGENTS.md": TEMPLATE_EDIT},
+                moves={"CLAUDE.md": "AGENTS.md"},
+                held={"AGENTS.md": "destination's own\n"},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("AGENTS.md", "modified")],
+            )
+            self.assertTrue((fixture.destination / "CLAUDE.md").exists())
+            self.assertIn("AGENTS.md", ownership_paths(fixture))
+            self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
+
+    def test_a_root_file_beside_a_held_agents_md_renames_the_manifest_entry(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES, "scripts/tool": OLD},
+                {"scripts/tool": NEW},
+                held={"AGENTS.md": "destination's own\n"},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("CLAUDE.md", "agents-md-exists")],
+            )
+            self.assertIn("AGENTS.md", ownership_paths(fixture))
+            self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
+
+    def held_agents_md_fixture(
+        self, directory: str, mode: str, reason: str
+    ) -> tuple[Fixture, Path]:
+        """A root CLAUDE.md beside an AGENTS.md the manifest already names."""
+        fixture = Fixture(
+            directory,
+            {"CLAUDE.md": LINES, "scripts/tool": OLD},
+            {"scripts/tool": NEW},
+            held={"AGENTS.md": "destination's own\n"},
+            overrides=[
+                {"path": "CLAUDE.md", "reason": "kept"},
+                {"path": "AGENTS.md", "reason": reason},
+            ],
+        )
+        manifest = fixture.destination / ".repo-template.json"
+        record = json.loads(manifest.read_text())
+        record["ownership"].append({"path": "AGENTS.md", "mode": mode})
+        manifest.write_text(json.dumps(record, indent=4) + "\n")
+        git("commit", "-q", "-am", "name AGENTS.md", cwd=fixture.destination)
+        return fixture, manifest
+
+    def test_an_old_name_entry_agreeing_with_the_new_one_is_dropped(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, manifest = self.held_agents_md_fixture(
+                directory, "managed", "kept"
+            )
+
+            result = fixture.command("apply")
+
+            record = json.loads(manifest.read_text())
+            self.assertEqual(ownership_paths(fixture).count("AGENTS.md"), 1)
+            self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
+            self.assertEqual(
+                record["generation"]["overrides"],
+                [{"path": "AGENTS.md", "reason": "kept"}],
+            )
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("CLAUDE.md", "agents-md-exists")],
+            )
+            proof = run("proof", *fixture.arguments())
+            self.assertEqual(proof.returncode, 0, proof.stderr)
+
+    def test_an_old_name_entry_differing_from_the_new_one_is_left(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, manifest = self.held_agents_md_fixture(
+                directory, "managed", "other"
+            )
+
+            before = manifest.read_text()
+
+            result = fixture.command("apply")
+
+            self.assertEqual(manifest.read_text(), before)
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [
+                    ("CLAUDE.md", "agents-md-exists"),
+                    ("CLAUDE.md", "manifest-entries-differ"),
+                ],
+            )
+            proof = run("proof", *fixture.arguments())
+            self.assertEqual(proof.returncode, 0, proof.stderr)
+
+    def test_a_delta_rename_with_differing_entries_is_left_once(self) -> None:
+        # The delta rename and the in-place pass both find the differing
+        # entries; the CLAUDE.md is reported once.
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES, "scripts/tool": OLD},
+                {"scripts/tool": NEW},
+                moves={"CLAUDE.md": "AGENTS.md"},
+                held={"AGENTS.md": "destination's own\n"},
+                overrides=[
+                    {"path": "CLAUDE.md", "reason": "kept"},
+                    {"path": "AGENTS.md", "reason": "other"},
+                ],
+            )
+            manifest = fixture.destination / ".repo-template.json"
+            record = json.loads(manifest.read_text())
+            record["ownership"].append({"path": "AGENTS.md", "mode": "managed"})
+            manifest.write_text(json.dumps(record, indent=4) + "\n")
+            git("commit", "-q", "-am", "name AGENTS.md", cwd=fixture.destination)
+            before = manifest.read_text()
+
+            result = fixture.command("apply")
+
+            self.assertEqual(manifest.read_text(), before)
+            self.assertEqual(
+                [entry["reason"] for entry in result["left"]].count(
+                    "manifest-entries-differ"
+                ),
+                1,
+            )
+
+    def test_a_superseded_record_keeps_the_old_name(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES, "scripts/tool": OLD},
+                {"scripts/tool": NEW},
+            )
+            manifest = fixture.destination / ".repo-template.json"
+            record = json.loads(manifest.read_text())
+            superseded = [{"path": "CLAUDE.md", "did": "old notes", "by": "README.md"}]
+            record["generation"]["superseded"] = superseded
+            manifest.write_text(json.dumps(record, indent=4) + "\n")
+            git("commit", "-q", "-am", "record superseded", cwd=fixture.destination)
+
+            fixture.command("apply")
+
+            record = json.loads(manifest.read_text())
+            self.assertIn("AGENTS.md", ownership_paths(fixture))
+            self.assertEqual(record["generation"]["superseded"], superseded)
+
+    def test_a_product_owned_delta_rename_is_still_renamed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"apps/web/CLAUDE.md": LINES},
+                {"apps/web/AGENTS.md": LINES},
+                moves={"apps/web/CLAUDE.md": "apps/web/AGENTS.md"},
+                held={"apps/web/CLAUDE.md": "web\n"},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("apps/web/AGENTS.md", "product-owned")],
+            )
+            self.assertFalse((fixture.destination / "apps/web/CLAUDE.md").exists())
+            self.assertEqual(
+                (fixture.destination / "apps/web/AGENTS.md").read_text(), "web\n"
+            )
+
+    def test_a_dot_folder_file_is_left_in_place_and_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"scripts/tool": OLD},
+                {"scripts/tool": NEW},
+                held={
+                    ".claude/CLAUDE.md": "dot\n",
+                    "apps/web/.config/CLAUDE.md": "nested dot\n",
+                },
+            )
+
+            result = fixture.command("apply")
+
+            for old in (".claude", "apps/web/.config"):
+                self.assertTrue((fixture.destination / old / "CLAUDE.md").exists())
+                self.assertFalse((fixture.destination / old / "AGENTS.md").exists())
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [
+                    (".claude/CLAUDE.md", "dot-folder"),
+                    ("apps/web/.config/CLAUDE.md", "dot-folder"),
+                ],
+            )
+            self.assertEqual(result["removed"], [])
+
+    def test_a_destination_edited_root_file_merges_into_the_renamed_one(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES},
+                {"AGENTS.md": TEMPLATE_EDIT},
+                moves={"CLAUDE.md": "AGENTS.md"},
+                held={"CLAUDE.md": DESTINATION_EDIT},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(result["left"], [])
+            self.assertEqual(
+                (fixture.destination / "AGENTS.md").read_text(), BOTH_EDITS
+            )
+            self.assertFalse((fixture.destination / "CLAUDE.md").exists())
+            self.assertEqual(result["applied_paths"]["merge"], ["AGENTS.md"])
+            self.assertEqual(
+                result["removed"],
+                [{"path": "AGENTS.md", "action": "move", "old_path": "CLAUDE.md"}],
+            )
+            rules = json.loads(
+                (fixture.destination / ".repo-template.json").read_text()
+            )["ownership"]
+            self.assertIn({"path": "AGENTS.md", "mode": "managed"}, rules)
+            self.assertNotIn({"path": "CLAUDE.md", "mode": "managed"}, rules)
+
+    def test_an_overlapping_edit_to_the_renamed_root_file_is_left_conflicted(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": LINES},
+                {"AGENTS.md": TEMPLATE_EDIT},
+                moves={"CLAUDE.md": "AGENTS.md"},
+                held={"CLAUDE.md": "ONE\ndestination\n"},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("AGENTS.md", "conflicted")],
+            )
+            self.assertEqual(
+                (fixture.destination / "CLAUDE.md").read_text(), "ONE\ndestination\n"
+            )
+
+    def test_product_owned_nested_files_are_renamed_in_place(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"scripts/tool": OLD},
+                {"scripts/tool": NEW},
+                held={
+                    "apps/web/CLAUDE.md": "web\n",
+                    "docs/CLAUDE.md": "docs\n",
+                    "apps/web/vendor/lib/CLAUDE.md": "third party\n",
+                    "apps/api/CLAUDE.md": "api\n",
+                    "apps/api/AGENTS.md": "already\n",
+                },
+            )
+
+            result = fixture.command("apply")
+
+            for old in ("apps/web", "docs"):
+                self.assertFalse((fixture.destination / old / "CLAUDE.md").exists())
+                self.assertTrue((fixture.destination / old / "AGENTS.md").exists())
+            self.assertEqual(
+                (fixture.destination / "apps/web/AGENTS.md").read_text(), "web\n"
+            )
+            self.assertTrue(
+                (fixture.destination / "apps/web/vendor/lib/CLAUDE.md").exists()
+            )
+            self.assertEqual(
+                sorted(entry["old_path"] for entry in result["removed"]),
+                ["apps/web/CLAUDE.md", "docs/CLAUDE.md"],
+            )
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("apps/api/CLAUDE.md", "agents-md-exists")],
+            )
+            self.assertEqual(fixture.staged()["apps/web/AGENTS.md"], "R100")
 
 
 class ApplyEdgeTests(unittest.TestCase):
@@ -2064,8 +2491,8 @@ class ReportTests(unittest.TestCase):
         self.records("alpha")
         self.records("beta")
         for name, merged in (
-            ("alpha", ["CLAUDE.md"]),
-            ("beta", ["CLAUDE.md", "scripts/a"]),
+            ("alpha", ["AGENTS.md"]),
+            ("beta", ["AGENTS.md", "scripts/a"]),
         ):
             record = Path(f"{self.destination(name)}.apply.json")
             apply = json.loads(record.read_text())
@@ -2076,7 +2503,7 @@ class ReportTests(unittest.TestCase):
 
         self.assertEqual(written["slots"], [])
         self.assertIn(
-            "- Preserved/Merged/Conflicted: merged `CLAUDE.md` (all); "
+            "- Preserved/Merged/Conflicted: merged `AGENTS.md` (all); "
             "`scripts/a` (owner/beta)",
             report.splitlines(),
         )

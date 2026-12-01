@@ -69,7 +69,7 @@ def payload_instructions(commands: str) -> str:
     restated per scenario and drifting out of step with the payload.
 
     The Child Index sentence is copied from the payload's own skeleton at
-    `apps/github-repository-template/src/base-repo/CLAUDE.md`. It is addressed
+    `apps/github-repository-template/src/base-repo/AGENTS.md`. It is addressed
     to the destination's first session, not to a generate, so every generate
     scenario asserts it survives untouched; a fixture that told the flow to
     leave it alone would be testing wording the payload does not ship.
@@ -85,15 +85,15 @@ An `apps/` entry is one deployable service.
 
 ## Child Index
 
-This project is not yet indexed. Before continuing you must scan the repository, create a `CLAUDE.md` in every child folder that is a durable boundary,
-and replace this message with one bullet per child `CLAUDE.md` — its path, then what that file owns.
+This project is not yet indexed. Before continuing you must scan the repository, create a `AGENTS.md` in every child folder that is a durable boundary,
+and replace this message with one bullet per child `AGENTS.md` — its path, then what that file owns.
 """
 
 
 def template_payload(repo: Path) -> None:
     write(
         repo,
-        "base-repo/CLAUDE.md",
+        "base-repo/AGENTS.md",
         payload_instructions(PAYLOAD_COMMANDS),
     )
     write(
@@ -320,7 +320,7 @@ def manifest(
         "generation": generation,
         "ownership": [
             {"path": ".repo-template.json", "mode": "managed"},
-            {"path": "CLAUDE.md", "mode": "managed"},
+            {"path": "AGENTS.md", "mode": "managed"},
             {"path": "scripts/**", "mode": "managed"},
             {"path": ".github/**", "mode": "managed"},
             {"path": ".claude/settings.json", "mode": "managed"},
@@ -394,10 +394,10 @@ echo "check v1"
 
     write(destination, "scripts/check", check, executable=True)
     # Only the scenarios that exercise the root instructions write them. A
-    # destination with no CLAUDE.md leaves a template edit to that path an
+    # destination with no AGENTS.md leaves a template edit to that path an
     # addition rather than the both-changed delta those scenarios need.
     if instructions is not None:
-        write(destination, "CLAUDE.md", instructions)
+        write(destination, "AGENTS.md", instructions)
     write(
         destination,
         "scripts/legacy",
@@ -487,7 +487,7 @@ echo "template policy: checks are always blocking"
         # than a disagreement.
         write(
             template,
-            "base-repo/CLAUDE.md",
+            "base-repo/AGENTS.md",
             payload_instructions(
                 PAYLOAD_COMMANDS
                 + "- `scripts/fix` — rewrite formatting for every detected stack\n"
@@ -502,7 +502,7 @@ echo "template policy: checks are always blocking"
         # a stop reports every path's classification, applied ones included.
         write(
             template,
-            "base-repo/CLAUDE.md",
+            "base-repo/AGENTS.md",
             payload_instructions(
                 "- `scripts/check` — run repository checks; never skipped,"
                 " including during an incident\n"

@@ -172,7 +172,7 @@ class MaterializeTests(unittest.TestCase):
             first = self._materialize(fixture, env)
             self.assertEqual(first.returncode, 0, first.stderr)
             candidate = Path(fixture["template_repo"]) / "tmp" / "billing-service"
-            (candidate / "CLAUDE.md").write_text("personalized\n")
+            (candidate / "AGENTS.md").write_text("personalized\n")
             before = tree_entries(candidate)
 
             second = self._materialize(fixture, env)
@@ -538,7 +538,7 @@ class FilelistTests(unittest.TestCase):
         shutil.copytree(candidate / "apps/billing-api", candidate / "apps/ledger")
         (candidate / "docs/adrs/0001-split-billing.md").write_text("# Split\n")
         (candidate / "docs/adrs/index.md").write_text("# Index\n")
-        (candidate / "CLAUDE.md").write_text("personalized\n")
+        (candidate / "AGENTS.md").write_text("personalized\n")
         manifest = {
             "schema_version": 1,
             "template": {
@@ -604,7 +604,7 @@ class FilelistTests(unittest.TestCase):
                 copy["authored"],
                 [
                     ".repo-template.json",
-                    "CLAUDE.md",
+                    "AGENTS.md",
                     "apps/billing-api/.unit.json",
                     "apps/billing-api/src/.gitkeep",
                     "apps/ledger/.unit.json",
@@ -720,7 +720,7 @@ class HooksTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             empty = Path(directory) / "payload"
             empty.mkdir()
-            (empty / "CLAUDE.md").write_text("payload\n")
+            (empty / "AGENTS.md").write_text("payload\n")
             candidate, env = self._candidate(directory, empty)
 
             result = self._hooks(candidate, env)
@@ -1070,7 +1070,7 @@ class SettingsTests(unittest.TestCase):
         candidate = Path(directory) / "tmp" / "billing-service"
         candidate.mkdir(parents=True)
         git("init", "-q", "-b", "main", cwd=candidate)
-        (candidate / "CLAUDE.md").write_text("untracked payload\n")
+        (candidate / "AGENTS.md").write_text("untracked payload\n")
         empty_tree = git_output("hash-object", "-t", "tree", "/dev/null", cwd=candidate)
         root = git_output("commit-tree", empty_tree, "-m", "chore: init", cwd=candidate)
         git("update-ref", "refs/heads/main", root, cwd=candidate)
@@ -1187,7 +1187,7 @@ class SettingsTests(unittest.TestCase):
             self.assertIn("GH013", record["probe"]["detail"])
             self.assertEqual(git_output("rev-parse", "main", cwd=origin), root)
             self.assertEqual(git_output("rev-parse", "main", cwd=candidate), root)
-            self.assertTrue((candidate / "CLAUDE.md").exists())
+            self.assertTrue((candidate / "AGENTS.md").exists())
             self.assertEqual(json.loads(result.stdout), record)
 
     def test_a_rerun_probes_the_ruleset_an_earlier_run_created(self) -> None:
@@ -1256,7 +1256,7 @@ class SettingsTests(unittest.TestCase):
 
 
 SUMMARY_PASS = "lint               pass             ruff\ntest               pass             pytest\n"
-AUTHORED = [".repo-template.json", "CLAUDE.md", "apps/billing-api/.unit.json"]
+AUTHORED = [".repo-template.json", "AGENTS.md", "apps/billing-api/.unit.json"]
 # One record per step that writes one, as a finished generate leaves them.
 RECORDS: dict[str, dict[str, object]] = {
     "materialize": {
@@ -1476,7 +1476,7 @@ class RenderTests(unittest.TestCase):
             self.assertEqual(
                 [slot.split(":")[0] for slot in output["slots"]], ["boundaries"]
             )
-            self.assertIn("- `CLAUDE.md`", body)
+            self.assertIn("- `AGENTS.md`", body)
             self.assertIn(SUMMARY_PASS.splitlines()[0], body)
 
     def test_a_body_still_holding_a_slot_is_refused_at_publish(self) -> None:

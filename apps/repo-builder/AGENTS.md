@@ -37,7 +37,8 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
 ### preflight.py and retrofit.py
 
 - `src/scripts/preflight.py` — validates and describes inputs before a flow acts. Retrofit shares its git helpers and addon manifest reader, not its record helpers: every `load_provenance` check
-  reads a `.repo-template.json` retrofit has not written yet.
+  reads a `.repo-template.json` retrofit has not written yet. It reads a folder's deleted `CLAUDE.md` and added `AGENTS.md` in the update delta as one rename, status `R000`: git stops
+  pairing them once the payload's text changes enough, and read apart the destination's file would be deleted unmerged.
 
 - `src/scripts/retrofit.py` — runs a retrofit's fixed steps and reports each as JSON. Subcommands:
   - `proofs`, `normalize`, `facts`.
@@ -65,21 +66,27 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
   - `apply` — runs `update_preflight` and lands every delta path that needs no judgment, staged, at the payload's mode read from the target commit. A delta adding
     `scripts/libs/pytest_sandbox.py` to a destination whose root `pyproject.toml` does not declare both `pytest-xdist` and `pytest-randomly` is refused before any write. It lands:
     - an unmodified path;
-    - a `current` path the destination already holds at the target;
+    - a `current` path the destination already holds at the target, including a rename it already made, read at the new name when the old is gone (its old name reported `already-absent`);
     - an absent add;
     - an expired override;
     - a deletion the destination already made;
-    - a `modified` path whose status is a modification and whose three-way merge is clean, written as action `merge`;
+    - a `modified` path whose status is a modification or a rename and whose three-way merge is clean, written as action `merge` (a rename also in `removed` as a move);
+    - every other tracked `CLAUDE.md`, renamed to `AGENTS.md` in place as a move (`vendor/` trees and dot folders excepted), with the manifest's `CLAUDE.md` ownership and override entries following;
     - every `.github/` path in the delta, plus `codeql.yml` unless the record omitted it by choice;
     - `dependabot.yml` — as the payload's file with the ecosystem entries derived from the destination's tracked manifests appended, staged.
 
     It skips overridden paths except under `.github/`, whose entry it lands over, counts as discarded, and reports under `refused_overrides` with the path the entry records (a `.github/` entry outside
     the delta is reported there too, not under `unmatched_overrides`). It lists the rest under `left` with a reason for the flow to reconcile by hand:
     - `conflicted` — a merge with overlapping edits;
-    - `modified` — a deletion, rename, symlink or a file `git merge-file` cannot run;
+    - `modified` — a deletion, a symlink, a rename whose new name the destination already holds, or a file `git merge-file` cannot run;
     - `absent`;
-    - `product-owned` — including a rename whose old path is product-owned;
+    - `product-owned` — including a rename whose old path is product-owned, a `CLAUDE.md` one still renamed in place;
+    - `agents-md-exists` — a tracked `CLAUDE.md` whose folder already holds `AGENTS.md`;
+    - `dot-folder` — a tracked `CLAUDE.md` inside a dot folder, where no `AGENTS.md` belongs, whose text the flow merges into the nearest `AGENTS.md` outside it;
+    - `manifest-entries-differ` — a `CLAUDE.md` whose ownership or override entry says otherwise than the `AGENTS.md` entry already in the same list, reported beside the file's own rename or `left` entry;
     - `codeql-omitted-by-choice`.
+
+    The manifest's `CLAUDE.md` entries follow a `CLAUDE.md` rename it leaves as well as one it lands, since the hand reconcile ends under `AGENTS.md`. Where the list already names `AGENTS.md`, an agreeing `CLAUDE.md` entry is dropped; a disagreeing one keeps every entry as it is and is `left` as `manifest-entries-differ`.
 
     A path the ignore file excludes is written to disk and not staged.
 
@@ -191,7 +198,7 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
 - `src/scripts/tests/` — the pytest suite over `preflight.py`, `retrofit.py`, `update.py`, `generate.py`, `orca_icon.py` (against a fake runtime socket) and `src/evals/verify_fixture.py`'s retrofit
   grading and handover tool check, plus four checks that are not about this unit's code:
   - `test_addon_adoption.py` — on the template payload.
-  - `test_template_contract.py` — on whether the payload `CLAUDE.md`'s Template Contract lists what the payload's `scripts/structure` enforces and names scripts the payload ships.
+  - `test_template_contract.py` — on whether the payload `AGENTS.md`'s Template Contract lists what the payload's `scripts/structure` enforces and names scripts the payload ships.
   - `test_reference_assertions.py` — on whether `src/references/` still describes a payload that exists and whether every payload path is reached by an ownership rule.
   - `test_pytest_sandbox.py` — on whether the payload's `scripts/libs/pytest_sandbox.py` fails a fixed-path write and passes `tmp_path`, `tempfile` and `shared_state` ones, serially and under xdist.
 

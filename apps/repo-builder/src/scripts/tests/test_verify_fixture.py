@@ -73,7 +73,7 @@ def stage_candidate(fixture: dict[str, Any]) -> Path:
                 },
                 "ownership": [
                     {"path": ".repo-template.json", "mode": "managed"},
-                    {"path": "CLAUDE.md", "mode": "managed"},
+                    {"path": "AGENTS.md", "mode": "managed"},
                     {"path": "scripts/**", "mode": "managed"},
                     {"path": "apps/**", "mode": "product"},
                 ],
@@ -190,7 +190,7 @@ class VerifyRetrofitTests(unittest.TestCase):
 
             self.assertFalse(
                 outcomes(report)[
-                    "ownership names no destination path; CLAUDE.md managed"
+                    "ownership names no destination path; AGENTS.md managed"
                 ]
             )
             self.assertEqual(status, 1)

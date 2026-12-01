@@ -7,7 +7,7 @@
   ],
   "ownership": [
     {"path": ".repo-template.json", "mode": "managed"},
-    {"path": "CLAUDE.md", "mode": "managed"},
+    {"path": "AGENTS.md", "mode": "managed"},
     {"path": "scripts/**", "mode": "managed"},
     {"path": ".github/**", "mode": "managed"},
     {"path": ".claude/settings.json", "mode": "managed"},

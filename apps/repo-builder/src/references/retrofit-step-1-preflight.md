@@ -17,7 +17,7 @@ python3 apps/repo-builder/src/scripts/preflight.py retrofit \
 Every check reads git only.
 
 - **Hard stops:** not a git repository; no origin remote; an origin disagreeing with the named repository; uncommitted edits to tracked files; a paused merge, rebase, cherry-pick or revert (its own check, since a rebase stopped at `edit` has a clean index); a record already present, meaning the caller wanted [update](update.md) or [adopt](adopt.md).
-- **Findings, never stops:** untracked files; a default branch other than the payload's; every collision; every addon-shaped path the destination holds, in `addons_present`, reported and never acted on under [The retrofit adopts no addon](#the-retrofit-adopts-no-addon).
+- **Findings, never stops:** untracked files; a default branch other than the payload's; every collision (a destination's `CLAUDE.md` is the payload `AGENTS.md`'s collision, with `held_as`); every addon-shaped path the destination holds, in `addons_present`, reported and never acted on under [The retrofit adopts no addon](#the-retrofit-adopts-no-addon).
 
 The record is the ground truth for `payload_paths` (the delivery check), `collisions` (step 7 disposes them) and `absent_paths`, the difference (step 3 writes them). Never recompute any of them by hand.
 

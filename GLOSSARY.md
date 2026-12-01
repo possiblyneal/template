@@ -67,7 +67,7 @@ The rule that an addon arrives when the repository has a reason for it, not at g
 _Avoid_: optional, as-needed
 
 **Template Contract**:
-The Commands and Layout rules shared by generated repositories in their root `CLAUDE.md`. They change only through the template.
+The Commands and Layout rules shared by generated repositories in their root `AGENTS.md`. They change only through the template.
 _Avoid_: template rules, shared instructions
 
 ### Flows

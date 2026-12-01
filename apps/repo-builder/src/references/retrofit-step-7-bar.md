@@ -19,13 +19,15 @@ Part of [Retrofit](retrofit.md). Nothing here reaches the network. In order: the
 
 **Then write each unit's `.unit.json`** at the unit root, from the pair step 5 confirmed, with `ships.targets` only where the kind is `executable`. Nothing earlier writes it, and `scripts/structure`'s `unit-declaration` cannot pass without it.
 
-**Then propose and dispose every remaining collision, per file**, `CLAUDE.md` included. Diff the destination's version against the payload's, state what each says, and let the operator pick payload, destination, or a merge. No path-matching rule stands in for this. A disposition the payload wins writes the payload's mode too, under [The payload's mode travels with the payload's content](lifecycle.md#the-payloads-mode-travels-with-the-payloads-content).
+**Then propose and dispose every remaining collision, per file**, `AGENTS.md` included. Diff the destination's version against the payload's, state what each says, and let the operator pick payload, destination, or a merge. No path-matching rule stands in for this. A disposition the payload wins writes the payload's mode too, under [The payload's mode travels with the payload's content](lifecycle.md#the-payloads-mode-travels-with-the-payloads-content).
 
 **Where this run invalidated the destination's stated reason, propose the payload's version and name the step that invalidated it**, so the operator can refuse it on the merits.
 
 **A destination version chosen at a managed path is an [overridden path](lifecycle.md#overridden-paths)**, recorded with the reason it won. One that wins at a product path is already the destination's: report it with its reason and record nothing.
 
-**Then write the `CLAUDE.md` the disposition chose**, merged where it chose a merge, so it describes the whole run and the bar measures it. It is written before the bar and after its collision is disposed.
+**Then write the `AGENTS.md` the disposition chose**, merged where it chose a merge, so it describes the whole run and the bar measures it. It is written before the bar and after its collision is disposed.
+
+**A destination still on `CLAUDE.md` ends with none.** Claude Code reads `AGENTS.md` only where no `CLAUDE.md` exists at or above the working directory. Preflight reports the root one as the payload `AGENTS.md`'s collision, `held_as: CLAUDE.md`: dispose it as above, then `git mv` the chosen text to `AGENTS.md` and delete the old name. Rename every other tracked nested `CLAUDE.md` to `AGENTS.md` beside it with `git mv`, outside a `vendor/` folder, and rewrite the tracked docs naming the old path. One inside a dot folder (any path part starting with `.`, such as `.claude/CLAUDE.md`) is not renamed, since no `AGENTS.md` belongs there: merge its text into the nearest `AGENTS.md` outside the dot folder and delete it, because a `.claude/CLAUDE.md` left in place hides the root `AGENTS.md` from Claude Code. Confirm `git ls-files` shows no `CLAUDE.md`.
 
 The ownership array is the payload's default. **A destination path still matching a managed pattern is a layout failure to fix in step 6**, never an ownership exception written here.
 
@@ -48,7 +50,7 @@ The ownership array is the payload's default. **A destination path still matchin
 **Before the bar runs, check what this step and step 6 wrote against this list:**
 
 - The decomposition record carries `scope: [global]`, an `## Alternatives Considered` section covering the run fact, the ship fact and the unit split the operator rejected, and one statement per fact of its source: observed, forced by the check surface, or confirmed by the operator.
-- Each rationale this flow writes has one home, the unit's `CLAUDE.md`; the root `CLAUDE.md` and the root manifest point to it.
+- Each rationale this flow writes has one home, the unit's `AGENTS.md`; the root `AGENTS.md` and the root manifest point to it.
 - A table of the destination's harnesses quotes each harness's literal summary line.
 - A manifest comment says what its setting does, never how the retrofit arrived at it.
 

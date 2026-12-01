@@ -18,6 +18,10 @@ from urllib.parse import urlparse
 SCHEMA_VERSION = 1
 FULL_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 VALID_MODES = {"managed", "product"}
+# Claude Code reads AGENTS.md only where no CLAUDE.md exists at or above the
+# working directory, so a repository must never hold both names.
+INSTRUCTION_FILE = "AGENTS.md"
+LEGACY_INSTRUCTION_FILE = "CLAUDE.md"
 ADDON_PAIRS = {
     "CONTRIBUTORS.md": ".all-contributorsrc",
     ".all-contributorsrc": "CONTRIBUTORS.md",
@@ -475,11 +479,46 @@ def classify_path(path: str, rules: list[OwnershipRule]) -> tuple[str, str | Non
     return selected.mode, selected.path
 
 
+def pair_instruction_renames(
+    entries: list[tuple[str, str, str]],
+) -> list[tuple[str, str, str]]:
+    """Read a folder's deleted `CLAUDE.md` and added `AGENTS.md` as one rename.
+
+    Git calls a pair a rename only while the two blobs stay similar, and the
+    payload's instruction file changes too much across most deltas for that:
+    read apart, the destination's file is deleted rather than moved and its
+    text never meets the payload's in a three-way merge. The status keeps
+    git's score form; `R000` says the contents were not what paired them.
+    """
+    added = {
+        new
+        for status, _, new in entries
+        if status == "A" and PurePosixPath(new).name == INSTRUCTION_FILE
+    }
+    pairs = {
+        old: str(PurePosixPath(old).with_name(INSTRUCTION_FILE))
+        for status, old, _ in entries
+        if status == "D"
+        and PurePosixPath(old).name == LEGACY_INSTRUCTION_FILE
+        and str(PurePosixPath(old).with_name(INSTRUCTION_FILE)) in added
+    }
+    sources = {new: old for old, new in pairs.items()}
+    paired: list[tuple[str, str, str]] = []
+    for status, old, new in entries:
+        if status == "D" and old in pairs:
+            continue
+        if status == "A" and new in sources:
+            paired.append(("R000", sources[new], new))
+        else:
+            paired.append((status, old, new))
+    return paired
+
+
 def parse_name_status(
     output: str, subtree: str, rules: list[OwnershipRule]
 ) -> list[dict[str, object]]:
     fields = output.split("\0") if output else []
-    changes: list[dict[str, object]] = []
+    entries: list[tuple[str, str, str]] = []
     index = 0
     prefix = f"{subtree.rstrip('/')}/"
     while index < len(fields) and fields[index]:
@@ -492,10 +531,17 @@ def parse_name_status(
             old_source = fields[index]
             new_source = old_source
             index += 1
-        old_path = old_source.removeprefix(prefix)
-        new_path = new_source.removeprefix(prefix)
+        entries.append(
+            (status, old_source.removeprefix(prefix), new_source.removeprefix(prefix))
+        )
+    changes: list[dict[str, object]] = []
+    for status, old_path, new_path in pair_instruction_renames(entries):
         candidate_path = old_path if status.startswith("D") else new_path
         mode, rule = classify_path(candidate_path, rules)
+        if rule is None and status.startswith("R"):
+            # A destination's rules predate the new name, so a rename into a
+            # path they do not reach keeps the old path's ownership.
+            mode, rule = classify_path(old_path, rules)
         change: dict[str, object] = {
             "status": status,
             "path": candidate_path,
@@ -534,9 +580,14 @@ def mark_destination_state(
 
     A destination file that already equals the payload's new blob at the
     target reads `current`, checked before `modified`: nothing is left to
-    reconcile, and `apply` lands it as it would any write. Deletions and
-    renames never read `current`; a rename's destination name is not the new
-    path, so equality there proves nothing.
+    reconcile, and `apply` lands it as it would any write. Deletions never
+    read `current`, nor does a rename read at its old name: that name is not
+    the new path, so equality there proves nothing.
+
+    A rename whose old name the destination no longer holds may have been
+    made by hand, so it is read at the new name instead: `current` where that
+    equals the target's blob, `modified` where it holds anything else, and
+    `absent` only where both names are gone.
 
     A path the record already settled is skipped: step 4 gives it none of the
     four rules, so computing a state for it is two git calls nothing reads.
@@ -547,8 +598,26 @@ def mark_destination_state(
             continue
         path = str(change.get("old_path", change["path"]))
         destination_file = destination / path
+        new_path = change.get("new_path")
         if not destination_file.is_file():
-            change["destination_state"] = "absent"
+            moved_to = destination / str(new_path) if new_path else None
+            if moved_to is None or not moved_to.is_file():
+                change["destination_state"] = "absent"
+                continue
+            new = run_git(
+                template_repo,
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                f"{target}:{prefix}/{new_path}",
+                check=False,
+            )
+            held = git_output(destination, "hash-object", "--", str(moved_to))
+            change["destination_state"] = (
+                "current"
+                if new.returncode == 0 and new.stdout.strip() == held
+                else "modified"
+            )
             continue
         destination_blob = git_output(
             destination, "hash-object", "--", str(destination_file)
@@ -584,7 +653,6 @@ def mark_destination_state(
         # move, a directory included, which is why this asks `exists` where the
         # old name asks `is_file`: that one is read as a blob and this one is
         # only in the way.
-        new_path = change.get("new_path")
         if (
             state == "unmodified"
             and new_path
@@ -1081,6 +1149,11 @@ def collision(
     """
     if path in present:
         return {"path": path, "tracked": path in tracked}
+    # The payload's instruction file was named CLAUDE.md before AGENTS.md; a
+    # destination still holding the old name has the same file to dispose.
+    legacy = str(PurePosixPath(path).with_name(LEGACY_INSTRUCTION_FILE))
+    if PurePosixPath(path).name == INSTRUCTION_FILE and legacy in present:
+        return {"path": path, "tracked": legacy in tracked, "held_as": legacy}
     for parent in PurePosixPath(path).parents:
         ancestor = str(parent)
         if ancestor in present:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Measures what the payload CLAUDE.md's Template Contract is worth to an agent
+# Measures what the payload AGENTS.md's Template Contract is worth to an agent
 # working in a generated repository. Each task runs in two arms that differ
 # only in the Layout and Commands subsections: `contract` keeps them, `bare` deletes them. Every run gets
 # a fresh fixture generated from the committed payload, with one Python unit,
@@ -9,9 +9,9 @@ set -euo pipefail
 # and the task's own check must hold. Tokens, turns, and cost come from
 # `claude -p --output-format json`.
 #
-# The agent sees the fixture's CLAUDE.md and nothing else. CLAUDE_CONFIG_DIR
+# The agent sees the fixture's AGENTS.md and nothing else. CLAUDE_CONFIG_DIR
 # points at a directory holding only the operator's credentials, user settings
-# are not loaded, and claudeMdExcludes drops every CLAUDE.md above the fixture,
+# are not loaded, and claudeMdExcludes drops every CLAUDE.md and AGENTS.md above the fixture,
 # this repository's included, so the operator's own instructions reach neither
 # arm. --bare would isolate more simply but skips the stored login.
 #
@@ -46,10 +46,10 @@ done
   { echo "commit $payload first: fixtures are built from HEAD" >&2; exit 1; }
 # Drop the shared subsections, keeping the six top-level headings in both arms.
 strip_contract='^### (Layout|Commands)$'
-contract_md="$(git -C "$repo_root" show "HEAD:$payload/CLAUDE.md")"
+contract_md="$(git -C "$repo_root" show "HEAD:$payload/AGENTS.md")"
 for heading in Layout Commands; do
   grep -Fxq "### $heading" <<<"$contract_md" ||
-    { echo "payload CLAUDE.md: missing ### $heading" >&2; exit 1; }
+    { echo "payload AGENTS.md: missing ### $heading" >&2; exit 1; }
 done
 [[ -s "$HOME/.claude/.credentials.json" ]] || { echo "no Claude login at ~/.claude/.credentials.json" >&2; exit 1; }
 
@@ -150,7 +150,7 @@ def test_greet() -> None:
 EOF
   # Both arms get the sections a real repository fills in on first use, so
   # neither spends its run indexing; only the bare arm loses the contract.
-  local claude_md="$dir/CLAUDE.md"
+  local claude_md="$dir/AGENTS.md"
   if [[ "$arm" == bare ]]; then
     awk -v contract="$strip_contract" '
       $0 ~ contract { drop = 1; next }
@@ -172,7 +172,7 @@ None.\
   local heading
   for heading in "Purpose & Tradeoffs" Ownership "Child Index" Contracts "Execution & Escalation" "Commands & Verification"; do
     grep -Fxq "## $heading" "$claude_md" ||
-      { echo "fixture CLAUDE.md lost ## $heading; the payload headings changed" >&2; exit 1; }
+      { echo "fixture AGENTS.md lost ## $heading; the payload headings changed" >&2; exit 1; }
   done
   (cd "$dir" && uv sync --quiet && git init -q && git add -A && git commit -qm "chore: fixture")
 }
@@ -181,7 +181,7 @@ excludes() {
   local dir="$1" list=("$HOME/.claude/CLAUDE.md" "$HOME/.claude/rules/**")
   dir="$(dirname "$dir")"
   while [[ "$dir" != / ]]; do
-    list+=("$dir/CLAUDE.md" "$dir/.claude/CLAUDE.md" "$dir/CLAUDE.local.md")
+    list+=("$dir/CLAUDE.md" "$dir/AGENTS.md" "$dir/.claude/CLAUDE.md" "$dir/.claude/AGENTS.md" "$dir/CLAUDE.local.md")
     dir="$(dirname "$dir")"
   done
   jq -cn '{claudeMdExcludes: $ARGS.positional}' --args "${list[@]}"

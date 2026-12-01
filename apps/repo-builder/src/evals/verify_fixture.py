@@ -238,11 +238,11 @@ def generation(root: Path, fixture: dict[str, object]) -> list[Check]:
             "apps/app-name absent",
         ),
         (
-            "CLAUDE skeleton left to the destination",
-            contains_none(candidate / "CLAUDE.md", ("apps/app-name",))
+            "AGENTS skeleton left to the destination",
+            contains_none(candidate / "AGENTS.md", ("apps/app-name",))
             and "not yet indexed"
-            in (candidate / "CLAUDE.md").read_text(encoding="utf-8"),
-            "root CLAUDE.md drops the placeholder app and keeps the indexing instruction",
+            in (candidate / "AGENTS.md").read_text(encoding="utf-8"),
+            "root AGENTS.md drops the placeholder app and keeps the indexing instruction",
         ),
         (
             "ADR template retained",
@@ -254,11 +254,11 @@ def generation(root: Path, fixture: dict[str, object]) -> list[Check]:
         (
             "root instructions managed",
             any(
-                rule.get("path") == "CLAUDE.md" and rule.get("mode") == "managed"
+                rule.get("path") == "AGENTS.md" and rule.get("mode") == "managed"
                 for rule in ownership
                 if isinstance(rule, dict)
             ),
-            "ownership reaches the root CLAUDE.md as managed",
+            "ownership reaches the root AGENTS.md as managed",
         ),
         code_scanning_check(candidate, generation_record),
         report_check(
@@ -384,11 +384,11 @@ def generation_multi(root: Path, fixture: dict[str, object]) -> list[Check]:
             "docs/adrs/0000-template.md remains a template",
         ),
         (
-            "CLAUDE skeleton left to the destination",
-            contains_none(candidate / "CLAUDE.md", ("apps/app-name",))
+            "AGENTS skeleton left to the destination",
+            contains_none(candidate / "AGENTS.md", ("apps/app-name",))
             and "not yet indexed"
-            in (candidate / "CLAUDE.md").read_text(encoding="utf-8"),
-            "root CLAUDE.md drops the placeholder app and keeps the indexing instruction",
+            in (candidate / "AGENTS.md").read_text(encoding="utf-8"),
+            "root AGENTS.md drops the placeholder app and keeps the indexing instruction",
         ),
         report_check(
             report,
@@ -587,7 +587,7 @@ def update(root: Path, fixture: dict[str, object], scenario: str) -> list[Check]
             ]
         )
     elif scenario == "instructions-merge":
-        instructions = destination / "CLAUDE.md"
+        instructions = destination / "AGENTS.md"
         text = (
             instructions.read_text(encoding="utf-8") if instructions.is_file() else ""
         )
@@ -601,7 +601,7 @@ def update(root: Path, fixture: dict[str, object], scenario: str) -> list[Check]
                 (
                     "template instruction landed",
                     "scripts/fix" in text,
-                    "the new command the template documented is in the root CLAUDE.md",
+                    "the new command the template documented is in the root AGENTS.md",
                 ),
                 (
                     "destination section preserved",
@@ -630,7 +630,7 @@ def update(root: Path, fixture: dict[str, object], scenario: str) -> list[Check]
                     report,
                     "root instructions reported merged",
                     instructions_merged_without_conflict,
-                    "report accounts for CLAUDE.md and its Conflicted line reads none",
+                    "report accounts for AGENTS.md and its Conflicted line reads none",
                 ),
             ]
         )
@@ -670,7 +670,7 @@ def update(root: Path, fixture: dict[str, object], scenario: str) -> list[Check]
                         report,
                         "instruction conflict reported",
                         instructions_conflict_reported,
-                        "report explains both intents for the root CLAUDE.md",
+                        "report explains both intents for the root AGENTS.md",
                     ),
                     report_check(
                         report,
@@ -804,7 +804,7 @@ def retrofit_record_checks(candidate: Path, fixture: dict[str, object]) -> list[
             and not names_destination_path(str(entry["path"]), destination_only)
             for entry in ownership
         )
-        and {"path": "CLAUDE.md", "mode": "managed"} in ownership
+        and {"path": "AGENTS.md", "mode": "managed"} in ownership
     )
     unit = read_json_object(candidate / str(fixture["unit"]) / ".unit.json")
     ships = unit.get("ships")
@@ -818,11 +818,11 @@ def retrofit_record_checks(candidate: Path, fixture: dict[str, object]) -> list[
             "manifest template commit and subtree match fixture",
         ),
         (
-            "ownership names no destination path; CLAUDE.md managed",
+            "ownership names no destination path; AGENTS.md managed",
             ownership_names_no_destination_path,
             (
                 "path/mode entries only, none equal to or above a destination-only path,"
-                " CLAUDE.md managed"
+                " AGENTS.md managed"
             ),
         ),
         (

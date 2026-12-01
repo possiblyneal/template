@@ -590,7 +590,7 @@
       ],
       "external": []
     },
-    "tools/CLAUDE.md": {
+    "tools/AGENTS.md": {
       "slots": [],
       "reviews": [
         {
@@ -603,7 +603,7 @@
         },
         {
           "section": "registering it with the parent",
-          "decision": "The documentation contract is walked from the root downward through Child Index entries, so a child CLAUDE.md no parent lists is never read. Add tools/CLAUDE.md to the root CLAUDE.md's Child Index in the same change that adopts it."
+          "decision": "The documentation contract is walked from the root downward through Child Index entries, so a child AGENTS.md no parent lists is never read. Add tools/AGENTS.md to the root AGENTS.md's Child Index in the same change that adopts it."
         }
       ],
       "external": []

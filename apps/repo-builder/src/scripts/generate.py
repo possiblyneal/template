@@ -946,7 +946,7 @@ def handover(
         "a `core.hooksPath` is already set on this machine, `pre-commit "
         "init-templatedir` into a directory of its own with `core.hooksPath` pointed "
         "at it. Nothing else installs them, and without them commits land "
-        "unattributed and unchecked. Then read the root `CLAUDE.md` before touching "
+        "unattributed and unchecked. Then read the root `AGENTS.md` before touching "
         "anything.",
         "",
         f"The plan of record is {tracker or 'GitHub Issues'}, not this message. "
