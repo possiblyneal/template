@@ -857,6 +857,70 @@ class InstructionFileRenameTests(unittest.TestCase):
             self.assertIn("AGENTS.md", ownership_paths(fixture))
             self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
 
+    def held_agents_md_fixture(
+        self, directory: str, mode: str, reason: str
+    ) -> tuple[Fixture, Path]:
+        """A root CLAUDE.md beside an AGENTS.md the manifest already names."""
+        fixture = Fixture(
+            directory,
+            {"CLAUDE.md": LINES, "scripts/tool": OLD},
+            {"scripts/tool": NEW},
+            held={"AGENTS.md": "destination's own\n"},
+            overrides=[
+                {"path": "CLAUDE.md", "reason": "kept"},
+                {"path": "AGENTS.md", "reason": reason},
+            ],
+        )
+        manifest = fixture.destination / ".repo-template.json"
+        record = json.loads(manifest.read_text())
+        record["ownership"].append({"path": "AGENTS.md", "mode": mode})
+        manifest.write_text(json.dumps(record, indent=4) + "\n")
+        git("commit", "-q", "-am", "name AGENTS.md", cwd=fixture.destination)
+        return fixture, manifest
+
+    def test_an_old_name_entry_agreeing_with_the_new_one_is_dropped(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, manifest = self.held_agents_md_fixture(
+                directory, "managed", "kept"
+            )
+
+            result = fixture.command("apply")
+
+            record = json.loads(manifest.read_text())
+            self.assertEqual(ownership_paths(fixture).count("AGENTS.md"), 1)
+            self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
+            self.assertEqual(
+                record["generation"]["overrides"],
+                [{"path": "AGENTS.md", "reason": "kept"}],
+            )
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("CLAUDE.md", "agents-md-exists")],
+            )
+            proof = run("proof", *fixture.arguments())
+            self.assertEqual(proof.returncode, 0, proof.stderr)
+
+    def test_an_old_name_entry_differing_from_the_new_one_is_left(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, manifest = self.held_agents_md_fixture(
+                directory, "managed", "other"
+            )
+
+            before = manifest.read_text()
+
+            result = fixture.command("apply")
+
+            self.assertEqual(manifest.read_text(), before)
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [
+                    ("CLAUDE.md", "agents-md-exists"),
+                    ("CLAUDE.md", "manifest-entries-differ"),
+                ],
+            )
+            proof = run("proof", *fixture.arguments())
+            self.assertEqual(proof.returncode, 0, proof.stderr)
+
     def test_a_product_owned_delta_rename_is_still_renamed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = Fixture(
