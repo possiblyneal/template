@@ -141,7 +141,7 @@ CHECK_TIMING_FILE="$timing_file" SCRIPT_TESTS_TIMING_FILE="${timing_dir:+$timing
   scripts/ci-with-script-tests "${ci_args[@]}" &
 pair_pid=$!
 set +m
-trap 'kill -TERM "$pair_pid" 2>/dev/null || true; wait "$pair_pid"; exit 143' TERM
+trap 'kill -TERM -- -"$pair_pid" 2>/dev/null || true; wait "$pair_pid"; exit 143' TERM
 trap 'kill -INT -- -"$pair_pid" 2>/dev/null || true; wait "$pair_pid"; exit 130' INT
 ci_status=0
 wait "$pair_pid" || ci_status=$?

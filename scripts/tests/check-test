@@ -160,6 +160,24 @@ else
   fail "suite timing leaked into the gate summary: $out"
 fi
 
+gate_fixture "a signal to the gate's process group stops ci"
+printf '#!/usr/bin/env bash\nsleep 5\ntouch ci-ran\n' > "$work/scripts/ci"
+for signal in INT TERM; do
+  rm -f "$work/ci-ran"
+  set -m
+  (cd "$work" && exec scripts/check >/dev/null 2>&1) &
+  gate_pid=$!
+  set +m
+  sleep 1
+  kill -"$signal" -- -"$gate_pid" 2>/dev/null
+  wait "$gate_pid" 2>/dev/null || true
+  if [[ ! -e "$work/ci-ran" ]]; then
+    pass
+  else
+    fail "$signal to the gate's group let ci run to completion"
+  fi
+done
+
 gate_fixture "timing write failure preserves the step status"
 # shellcheck disable=SC2016
 printf '#!/usr/bin/env bash\nfor d in tmp/check-timing.*; do mkdir "$d/stages"; done\nexit 9\n' > "$work/scripts/doctor"
