@@ -9,9 +9,9 @@ child `CLAUDE.md` — its path, then what that file owns. Go deep and scan files
 
 ## Contracts
 
-### Layout
+Add repository-specific contracts here, above Layout. Change shared layout rules in the template and carry them back with `/repo-builder`.
 
-Layout and Commands are shared across generated repositories. Change these rules in the template and carry them back with `/repo-builder`.
+### Layout
 
 `scripts/check` fails on any of these; pre-commit runs `scripts/structure` over the placement rules on each commit.
 
@@ -55,6 +55,8 @@ Every unit has a `.unit.json` at its root, never at a domain's:
 ## Execution & Escalation
 
 ## Commands & Verification
+
+Add repository-specific commands and checks here, above Commands. Change shared commands in the template and carry them back with `/repo-builder`.
 
 ### Commands
 
