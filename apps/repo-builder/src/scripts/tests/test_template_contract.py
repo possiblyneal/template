@@ -94,6 +94,11 @@ class TemplateContractTest(unittest.TestCase):
     def test_contract_points_to_layout_guide(self):
         self.assertIn("scripts/structure --guide", contract_section("### Layout"))
 
+    def test_child_index_tells_first_session_to_index(self):
+        # A generate leaves indexing to the destination's first session (ADR
+        # 0002, 2026-09-22 amendment); evals/verify_fixture.py keys on this.
+        self.assertIn("not yet indexed", contract_section("## Child Index"))
+
     def test_root_folders_match_the_audit(self):
         named = {span.rstrip("/") for span in contract_spans("- Root holds only")}
         self.assertEqual(named, bash_array("root_folders"))

@@ -47,7 +47,7 @@ The specific operating parameters for the AI agent.
 
 `.mcp.json`: Configures Model Context Protocol servers for this project. Ships empty.
 
-`CLAUDE.md`: The project's six-section work contract. It ships the shared Layout under Contracts and Commands under Commands & Verification. Read the Child Index for the paths being changed. Run `scripts/structure --guide` for detailed placement rules.
+`CLAUDE.md`: The project's six-section work contract. It ships the shared Layout under Contracts and Commands under Commands & Verification. The first session fills the repository's Child Index. Run `scripts/structure --guide` for detailed placement rules.
 
 `CLAUDE.local.md`: Personal, per-machine instructions loaded alongside `CLAUDE.md`, excluded by `.gitignore`. Not shipped.
 
