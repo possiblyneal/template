@@ -76,12 +76,6 @@ jobs:
           path: ~/.cache/pre-commit
           key: hooks-${{ runner.os }}-${{ runner.arch }}-${{ steps.hooks.outputs.python }}-${{ steps.hooks.outputs.pre_commit }}-${{ hashFiles('.pre-commit-config.yaml') }}
 
-      # Before the toolchains, since these install none and verify both the
-      # language-capabilities wiring and the local/hosted check boundary.
-      - name: Verify repository scripts
-        if: steps.tested.outputs.skip != 'true'
-        run: scripts/script-tests
-
       # The hook receives the same base-to-head file range a push does. It
       # validates an edited changelog but deliberately does not require one for
       # every pull request; that editorial decision belongs in review.
@@ -98,9 +92,9 @@ jobs:
         if: steps.tested.outputs.skip != 'true'
         uses: ./.github/actions/setup-toolchains
 
-      - name: Run CI checks
+      - name: Run language checks and repository script tests
         if: steps.tested.outputs.skip != 'true'
-        run: scripts/ci
+        run: scripts/ci-with-script-tests
 
       # Record the event merge tree for landing and self-hosted push verification.
       - name: Name the tested tree
