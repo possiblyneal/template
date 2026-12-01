@@ -165,12 +165,14 @@ printf '#!/usr/bin/env bash\nsleep 5\ntouch ci-ran\n' > "$work/scripts/ci"
 for signal in INT TERM; do
   rm -f "$work/ci-ran"
   set -m
-  (cd "$work" && exec scripts/check >/dev/null 2>&1) &
+  (cd "$work" && exec scripts/check --gate >/dev/null 2>&1) &
   gate_pid=$!
   set +m
   sleep 1
   kill -"$signal" -- -"$gate_pid" 2>/dev/null
   wait "$gate_pid" 2>/dev/null || true
+  # A ci left running would touch ci-ran after its sleep, so wait that out.
+  sleep 6
   if [[ ! -e "$work/ci-ran" ]]; then
     pass
   else
