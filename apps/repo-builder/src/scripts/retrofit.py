@@ -590,7 +590,8 @@ def instructions(arguments: argparse.Namespace) -> dict[str, object]:
     )
     # The rename pass compares manifest entries only for a file it finds, so
     # a rerun after the move would read a hand merge still owed as done.
-    # Entries on a `CLAUDE.md` no longer tracked are checked from the manifest.
+    # Entries on a `CLAUDE.md` no longer tracked are checked from the manifest,
+    # outside the folders where the rename pass keeps the name.
     manifest = json.loads((candidate / update.MANIFEST).read_text(encoding="utf-8"))
     entries = [
         *manifest.get("ownership", []),
@@ -605,6 +606,7 @@ def instructions(arguments: argparse.Namespace) -> dict[str, object]:
             == preflight.LEGACY_INSTRUCTION_FILE
             and entry["path"] not in tracked
             and entry["path"] not in reported
+            and update.instruction_file_kept(entry["path"]) is None
         }
     )
     for old_path in stale:

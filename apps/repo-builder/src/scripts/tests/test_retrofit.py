@@ -3864,6 +3864,27 @@ class InstructionsTests(unittest.TestCase):
                 ["apps/ledger/AGENTS.md"],
             )
 
+    def test_a_rerun_keeps_entries_in_folders_the_rename_skips(self) -> None:
+        kept = [".claude/CLAUDE.md", "vendor/lib/CLAUDE.md"]
+        with tempfile.TemporaryDirectory() as directory:
+            arguments = self._candidate(directory)
+            candidate = Path(directory) / "candidate"
+            manifest = json.loads((candidate / ".repo-template.json").read_text())
+            manifest["ownership"] += [
+                {"path": path, "mode": "product"} for path in kept
+            ]
+            (candidate / ".repo-template.json").write_text(json.dumps(manifest))
+            git("add", "-A", cwd=candidate)
+            self.assertEqual(run(*arguments).returncode, 0)
+            # The hand merge a dot-folder file asks for, and a vendored file gone.
+            git("rm", "-qf", *kept, cwd=candidate)
+
+            result = run(*arguments)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            manifest = json.loads((candidate / ".repo-template.json").read_text())
+            self.assertEqual([e["path"] for e in manifest["ownership"]][-2:], kept)
+
     def test_refuses_without_a_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             result = run(*self._candidate(directory, manifest=False))
