@@ -7,7 +7,7 @@ set -euo pipefail
 #
 # A tool is not a co-author, but the model is worth keeping: it is the only
 # per-commit record of what produced the change. The model comes from outside
-# this repository, from an agent-side hook, by one of two routes.
+# this repository, from an agent-side hook, by one of three routes.
 # CLAUDE_COMMIT_MODEL is the model ID exported into a git command, and wins
 # when set. Claude Code ignores an environment rewritten by a hook that grants
 # no permission (anthropics/claude-code#32060), so the hook also writes, for
@@ -26,6 +26,14 @@ set -euo pipefail
 # does not match `git commit --amend`. Matches naming different models, or a
 # change to that wrapper, insert nothing rather than guess.
 #
+# Codex needs no such matching: its shell exports CODEX_THREAD_ID and
+# CODEX_TOOL_CALL_ID, the same IDs its PreToolUse hook receives as session_id
+# and tool_use_id, so that hook writes the model ID as the first line of
+# ${XDG_CACHE_HOME:-~/.cache}/codex-commit-model/<thread id>/<call id> and
+# this reads the one entry for the running call. It is read before the
+# Claude Code entries, since a Codex shell started from a Claude Code session
+# inherits that session's variables and the innermost agent wrote the commit.
+#
 # When the message has no Generated-By trailer, this inserts one from
 # whichever source it finds. With neither the author writes the trailer. An
 # --amend run by an agent is stamped like any other commit, making the agent
@@ -37,8 +45,8 @@ set -euo pipefail
 # exists so GitHub can attribute a Co-Authored-By to an account, which does not
 # apply to a Generated-By naming a model. A human co-author keeps their line.
 #
-# Without a model from either source nothing is inserted. A commit made
-# outside Claude Code carries no trailer unless its author writes one, and
+# Without a model from any source nothing is inserted. A commit made
+# outside Claude Code or Codex carries no trailer unless its author writes one, and
 # `trailer-exists` in .commitlintrc.yaml refuses it: a script that supplied
 # the trailer unconditionally would leave that rule reporting a record nothing
 # made.
@@ -152,6 +160,16 @@ session_model() {
   matching_model "${cmdline%x}"
 }
 
+# Prints the model the Codex hook recorded for the running tool call, or
+# nothing. Both IDs are joined into a path, so only plain IDs are read.
+codex_model() {
+  local thread="${CODEX_THREAD_ID:-}" call="${CODEX_TOOL_CALL_ID:-}" entry
+  [[ "$thread" =~ ^[A-Za-z0-9-]+$ && "$call" =~ ^[A-Za-z0-9-]+$ ]] || return 0
+  entry="${XDG_CACHE_HOME:-$HOME/.cache}/codex-commit-model/$thread/$call"
+  [[ -f "$entry" ]] || return 0
+  head -n 1 "$entry"
+}
+
 # --check, at commit-msg: a Generated-By trailer must name a model ID. The
 # record is only worth keeping if it can be searched, and hand-typed trailers
 # drifted into display names -- `Claude Opus 5.5`, `Opus 5`, `Claude Opus 5.5
@@ -176,6 +194,7 @@ fi
 
 # A context-window suffix such as [1m] is a setting, not part of the model ID.
 model="${CLAUDE_COMMIT_MODEL:-}"
+[[ -n "$model" ]] || model="$(codex_model)"
 [[ -n "$model" ]] || model="$(session_model)"
 model="${model%%\[*}"
 

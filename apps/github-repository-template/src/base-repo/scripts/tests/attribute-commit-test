@@ -25,7 +25,7 @@ rewrite() {
   local msg_file="$work/COMMIT_EDITMSG"
   printf '%s\n' "$1" > "$msg_file"
   (cd "$work" && env -u CLAUDE_COMMIT_MODEL -u CLAUDE_CODE_SESSION_ID \
-    -u CLAUDE_PID XDG_CACHE_HOME="$work/cache" \
+    -u CLAUDE_PID -u CODEX_THREAD_ID -u CODEX_TOOL_CALL_ID XDG_CACHE_HOME="$work/cache" \
     ${2:+CLAUDE_COMMIT_MODEL="$2"} "$script" "$msg_file" > /dev/null 2>&1)
   cat "$msg_file"
 }
@@ -47,7 +47,7 @@ claude_rewrite() {
   q="${2//\'/\'\"\'\"\'}"
   # shellcheck disable=SC2016 # $$ and $1 belong to the outer shell
   (cd "$work" && env -u CLAUDE_COMMIT_MODEL -u CLAUDE_CODE_SESSION_ID \
-    -u CLAUDE_PID XDG_CACHE_HOME="$work/cache" "${@:3}" \
+    -u CLAUDE_PID -u CODEX_THREAD_ID -u CODEX_TOOL_CALL_ID XDG_CACHE_HOME="$work/cache" "${@:3}" \
     bash -c 'export CLAUDE_PID="${CLAUDE_PID-$$}"; bash -c "$1"; :' _ \
     "true && eval '$q' && :" > /dev/null 2>&1)
   cat "$msg_file"
@@ -60,6 +60,13 @@ entry() {
   local dir="$work/cache/claude-commit-model/$1"
   mkdir -p "$dir"
   printf '%s\n%s' "$2" "$3" > "$(mktemp "$dir/entry.XXXXXX")"
+}
+
+# Writes the entry Codex's hook leaves for one tool call: the model ID on the
+# first line of codex-commit-model/<thread id>/<call id>.
+codex_entry() {
+  mkdir -p "$work/cache/codex-commit-model/$1"
+  printf '%s\n' "$3" > "$work/cache/codex-commit-model/$1/$2"
 }
 
 # Asserts on the trailers git itself reads, not on the raw text: the rule this
@@ -321,6 +328,56 @@ if [[ "$(trailers "$out")" == "Generated-By: from-env" ]]; then
   pass
 else
   fail "the message parses as: $(trailers "$out")"
+fi
+
+# Codex's shell carries the thread and call IDs its hook was given, so the
+# entry for exactly this call names the model.
+fixture "the model is read from the Codex entry for the running call"
+codex_entry thread-1 exec-1 gpt-6.2-sol
+codex_entry thread-1 exec-2 gpt-6-luna
+out="$(claude_rewrite "feat: add a thing
+
+A body." "$(commit_cmd)" CLAUDE_PID= CODEX_THREAD_ID=thread-1 CODEX_TOOL_CALL_ID=exec-1)"
+if [[ "$(trailers "$out")" == "Generated-By: gpt-6.2-sol" ]]; then
+  pass
+else
+  fail "the message parses as: $(trailers "$out")"
+fi
+
+# A Codex shell started from a Claude Code session inherits its variables;
+# the innermost agent wrote the commit.
+fixture "a Codex entry wins over the enclosing Claude Code session's"
+entry sess-1 glm-5.1 "$(commit_cmd)"
+codex_entry thread-1 exec-1 gpt-6.2-sol
+out="$(claude_rewrite "feat: add a thing
+
+A body." "$(commit_cmd)" CLAUDE_CODE_SESSION_ID=sess-1 CODEX_THREAD_ID=thread-1 CODEX_TOOL_CALL_ID=exec-1)"
+if [[ "$(trailers "$out")" == "Generated-By: gpt-6.2-sol" ]]; then
+  pass
+else
+  fail "the message parses as: $(trailers "$out")"
+fi
+
+fixture "a Codex call with no entry inserts nothing"
+codex_entry thread-1 exec-1 gpt-6.2-sol
+out="$(claude_rewrite "feat: add a thing
+
+A body." "$(commit_cmd)" CLAUDE_PID= CODEX_THREAD_ID=thread-1 CODEX_TOOL_CALL_ID=exec-9)"
+if [[ -z "$(trailers "$out")" ]]; then
+  pass
+else
+  fail "a trailer was inserted: $(trailers "$out")"
+fi
+
+fixture "a malformed Codex call ID is not read"
+codex_entry thread-1 x gpt-6.2-sol
+out="$(claude_rewrite "feat: add a thing
+
+A body." "$(commit_cmd)" CLAUDE_PID= CODEX_THREAD_ID=thread-1 CODEX_TOOL_CALL_ID=../thread-1/x)"
+if [[ -z "$(trailers "$out")" ]]; then
+  pass
+else
+  fail "a trailer was inserted: $(trailers "$out")"
 fi
 
 # Without CLAUDE_PID there is no Bash tool shell to read the command from.
