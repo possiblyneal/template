@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# The literal-path check behind the `sandbox-literal-paths` pre-commit hook,
+# scripts/libs/sandbox_literal_paths.py, run on a fixture test file: each
+# banned pattern is reported on its own line, and each accepted one -- a waiver,
+# a read-only system path, a path built from tmp_path, a literal that never
+# reaches the filesystem -- is not. The hook's wiring in .pre-commit-config.yaml
+# is not exercised: pre-commit would fetch every hook repository first.
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=libs/harness.sh
+source "$repo_root/scripts/tests/libs/harness.sh"
+
+echo "sandbox-literal-paths-test"
+
+check() {
+  (cd "$work" && python3 scripts/libs/sandbox_literal_paths.py "$@" 2>&1)
+}
+
+# Each banned line is tagged with the word the case looks for in the report.
+banned_fixture() {
+  cat > "$work/test_banned.py" <<'PY'
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+
+def test_banned(monkeypatch):
+    open("/srv/data/out.txt", "w")  # open
+    Path("/var/cache/app").mkdir()  # path-method
+    (Path("/opt/app") / "state").write_text("x")  # path-join
+    os.makedirs(os.path.join("/scratch/run", "a"))  # os-join
+    shutil.rmtree(f"/scratch/{os.getpid()}")  # fstring
+    subprocess.run(["git", "-C", "/srv/repo", "status"])  # argv
+    subprocess.run(["true"], cwd="/srv/repo")  # cwd
+    subprocess.run(["true"], env={"LOG_DIR": "/var/log/app"})  # env
+    monkeypatch.setenv("CACHE", "/var/cache/x")  # setenv
+    open("~/notes.txt", "a")  # tilde
+    Path.home()  # home
+    os.path.expanduser("~")  # expanduser
+    Path("notes").expanduser()  # path-expanduser
+PY
+}
+
+fixture "each banned pattern is reported on its own line"
+banned_fixture
+out="$(check test_banned.py)"
+status=$?
+missing=""
+while IFS= read -r line; do
+  number="${line%%:*}"
+  tag="${line##*# }"
+  grep -q "^test_banned.py:$number: " <<< "$out" || missing+=" $tag"
+done < <(grep -n '  # ' "$work/test_banned.py")
+if (( status == 1 )) && [[ -z "$missing" ]]; then
+  pass
+else
+  fail "exit $status, not reported:${missing:- none}: $out"
+fi
+
+fixture "accepted patterns pass"
+cat > "$work/conftest.py" <<'PY'
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+MEDIA_ROOT = "/data/tv"
+
+
+def test_accepted(tmp_path, monkeypatch):
+    assert Path(MEDIA_ROOT).name == "tv"
+    assert "/data/tv/show".startswith("/data/tv")
+    open(str(tmp_path) + "/out.txt", "w")
+    (tmp_path / "x").write_text("/srv/not/a/path")
+    open(os.path.join(tmp_path, "y"), "w")
+    open("/etc/hostname")
+    open("/dev/null", "w")
+    open("/proc/self/status")
+    subprocess.run(["/usr/bin/env", "true"])
+    subprocess.run(["/bin/sh", "-c", "true"], stdout=subprocess.DEVNULL)
+    tempfile.TemporaryDirectory(dir=tmp_path)
+    "/".join(["a", "b"]).replace("/a", "/b")
+    open("/srv/fixture/data.txt")  # sandbox: allow-literal-path read-only fixture mount
+    monkeypatch.setenv("HOME", str(tmp_path))
+PY
+out="$(check conftest.py)"
+status=$?
+if (( status == 0 )) && [[ -z "$out" ]]; then
+  pass
+else
+  fail "exit $status: $out"
+fi
+
+fixture "a waiver needs a reason"
+printf 'def test_x():\n    open("/srv/out", "w")  # sandbox: allow-literal-path\n' > "$work/test_bare.py"
+out="$(check test_bare.py)"
+if (( $? == 1 )) && grep -q '^test_bare.py:2: ' <<< "$out"; then
+  pass
+else
+  fail "a waiver with no reason was honored: $out"
+fi
+
+fixture "a file that does not parse fails naming it"
+printf 'def test_x(:\n' > "$work/test_broken.py"
+out="$(check test_broken.py)"
+if (( $? == 1 )) && grep -q '^test_broken.py:1: does not parse' <<< "$out"; then
+  pass
+else
+  fail "a broken file did not fail: $out"
+fi
+
+report

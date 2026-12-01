@@ -951,6 +951,59 @@ class ApplyEdgeTests(unittest.TestCase):
             self.assertIn("must be clean", result.stderr)
 
 
+class ParallelPluginTests(unittest.TestCase):
+    """An update bringing the pytest sandbox to a Python destination without its plugins."""
+
+    SANDBOX = "scripts/libs/pytest_sandbox.py"
+
+    def fixture(self, directory: str, pyproject: str | None) -> Fixture:
+        old = {"scripts/a": OLD}
+        if pyproject is not None:
+            old["pyproject.toml"] = pyproject
+        return Fixture(directory, old, {"scripts/a": NEW, self.SANDBOX: NEW})
+
+    def test_a_destination_missing_either_plugin_is_refused_before_any_write(
+        self,
+    ) -> None:
+        for declared in ('"pytest-xdist>=3"', '"pytest_randomly"', ""):
+            with (
+                self.subTest(declared=declared),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                fixture = self.fixture(
+                    directory, f"[dependency-groups]\ndev = [{declared}]\n"
+                )
+
+                result = run("apply", *fixture.arguments())
+
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("parallel-safety audit", result.stderr)
+                self.assertEqual(fixture.staged(), {})
+
+    def test_a_destination_declaring_both_plugins_is_updated(self) -> None:
+        for manifest in (
+            '[dependency-groups]\ndev = ["pytest-xdist>=3", "Pytest.Randomly"]\n',
+            '[tool.uv]\ndev-dependencies = ["pytest-xdist", "pytest-randomly"]\n',
+        ):
+            with (
+                self.subTest(manifest=manifest),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                fixture = self.fixture(directory, manifest)
+
+                fixture.command("apply")
+
+                self.assertEqual(fixture.staged().get(self.SANDBOX), "A")
+
+    def test_a_destination_without_python_is_updated(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.fixture(directory, None)
+
+            fixture.command("apply")
+
+            self.assertEqual(fixture.staged().get(self.SANDBOX), "A")
+
+
 class ProofTests(unittest.TestCase):
     def test_copies_are_identical_and_the_rest_is_authored(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

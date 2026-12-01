@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -221,3 +222,28 @@ class VerifyRetrofitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HandoverToolsTests(unittest.TestCase):
+    """The generation eval's reading of the handover's manifest sentence."""
+
+    def setUp(self) -> None:
+        spec = importlib.util.spec_from_file_location("verify_fixture", VERIFY)
+        assert spec is not None and spec.loader is not None
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
+
+    def test_a_handover_without_the_parallel_plugins_fails(self) -> None:
+        text = (
+            "The first root manifest owes the checks their tools: ruff, ty and"
+            " pytest as dev dependencies. An undeclared tool reports `unavailable`."
+        )
+        self.assertFalse(self.module.handover_declares_python_tools(text))
+
+    def test_a_handover_naming_all_five_passes(self) -> None:
+        text = (
+            "The first root manifest owes the checks their tools: ruff, ty, pytest,"
+            " pytest-xdist and pytest-randomly as dev dependencies. An undeclared"
+            " tool reports `unavailable`."
+        )
+        self.assertTrue(self.module.handover_declares_python_tools(text))
