@@ -1,5 +1,7 @@
+# When filing with a Markdown body through the CLI or API, use the field labels as headings.
+# Include required answers and omit unanswered optional sections.
 name: Feature request
-description: Propose a focused improvement with clear user value and scope
+description: Request one change and describe how to tell when it works
 title: "feat: "
 labels:
   - enhancement
@@ -8,14 +10,16 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for proposing an improvement. Focus on the problem, desired outcome, users, and boundaries.
+        File one issue per independently deliverable outcome. In the title, name the requested behavior
+        and use the setting, symbol, or workflow someone would search for. Example: `feat: export filtered reports as CSV`.
+        Leave unknown optional fields blank. Redact secrets and private data.
 
   - type: textarea
     id: problem
     attributes:
       label: Problem or user need
-      description: What pain, limitation, or missing capability should this solve?
-      placeholder: "Example: Users cannot export reports without manually copying data from multiple screens."
+      description: Who needs this change, what are they trying to do, and what constraint matters?
+      placeholder: Support staff copy filtered rows by hand because the audit importer accepts only CSV.
     validations:
       required: true
 
@@ -23,19 +27,8 @@ body:
     id: outcome
     attributes:
       label: Desired outcome
-      description: What should be true when this is done?
-      placeholder: "Example: Users can export a complete report as CSV from the report page."
-    validations:
-      required: true
-
-  - type: textarea
-    id: use_cases
-    attributes:
-      label: Use cases
-      description: Who needs this, and what workflow should it support?
-      placeholder: |
-        - As a `...`, I want to `...`, so that `...`.
-        - As a `...`, I want to `...`, so that `...`.
+      description: Give an input or starting condition, the action, and the observable result that would satisfy the request.
+      placeholder: With a report filtered to open cases, exporting as CSV should produce one row per visible case and exclude closed cases.
     validations:
       required: true
 
@@ -43,57 +36,22 @@ body:
     id: scope
     attributes:
       label: Scope boundaries
-      description: What should this explicitly not include? Name the adjacent things someone might assume come with it.
-      placeholder: |
-        - Out of scope:
-        - Deliberately deferred to later:
-    validations:
-      required: true
+      description: Name a constraint, a behavior that must still work, or a related request tracked separately. Explain a rejected alternative when it clarifies the boundary.
 
   - type: textarea
     id: acceptance
     attributes:
       label: How will we know it works?
-      description: What should someone do to confirm this is finished and correct? Concrete checks, not "it works".
-      placeholder: |
-        - Given `...`, when I `...`, then `...`.
-        - Edge case that must behave correctly:
-    validations:
-      required: true
+      description: Add an edge case if it changes the acceptance decision. A test name or command is an optional pointer. Describe an unrun check as a proposed check.
 
   - type: textarea
     id: unclear
     attributes:
       label: Open questions and things you have not decided
-      description: What are you unsure about, and where should whoever builds this come back to you instead of guessing? Naming a gap here is more useful than leaving it to be discovered mid-build.
-      placeholder: |
-        - Undecided:
-        - Ask me before assuming:
-    validations:
-      required: false
+      description: Which decision still needs input, and how would the answer change the requested behavior?
 
   - type: textarea
     id: context
     attributes:
       label: Context and references
-      description: Add links, screenshots, docs, related issues, examples, or prior discussion. Redact secrets.
-      placeholder: |
-        - Related issues:
-        - Screenshots/examples:
-        - Docs/prior discussion:
-    validations:
-      required: false
-
-  - type: checkboxes
-    id: checklist
-    attributes:
-      label: Reporter checklist
-      options:
-        - label: I searched existing issues and did not find a duplicate.
-          required: true
-        - label: I confirmed this capability does not already exist in the latest version.
-          required: true
-        - label: I described the problem and desired outcome, not only a proposed implementation.
-          required: true
-        - label: I removed or redacted secrets, tokens, passwords, and private data.
-          required: true
+      description: Link relevant issues, requirements, or examples. Attribute reported findings and claim a check result only if you ran it or saw the result.
