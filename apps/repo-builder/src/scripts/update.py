@@ -272,8 +272,8 @@ def rename_legacy_instruction_files(
     `AGENTS.md` is left for the flow: two files cannot both keep their text.
     So is one inside a dot folder, where no `AGENTS.md` belongs: its text goes
     into the nearest `AGENTS.md` outside it, by hand.
-    A path in `pending` is the old name of a delta rename left for the flow,
-    whose three-way read needs it where it is.
+    A path in `pending` is the old name of a delta rename left `conflicted`
+    or `modified`, whose three-way read in step 4 needs it where it is.
     """
     moved: list[dict[str, str]] = []
     left: list[dict[str, str]] = []
