@@ -41,6 +41,8 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
   pairing them once the payload's text changes enough, and read apart the destination's file would be deleted unmerged.
 
 - `src/scripts/retrofit.py` — runs a retrofit's fixed steps and reports each as JSON. Subcommands:
+  - `instructions` — renames each tracked `CLAUDE.md` to `AGENTS.md` through `update.py`'s `rename_legacy_instruction_files`, imported inside the handler because `update.py` imports
+    this module.
   - `proofs`, `normalize`, `facts`.
   - `references` — tracked lines naming a moved path or a script that now has a console script, read from the proofs record and each unit's `[project.scripts]`. It skips ADRs and plans at any depth,
     changelogs, and the proofs record's `copy.identical_paths`, and marks a basename or console-script stem several moves or units share as ambiguous with its candidates.

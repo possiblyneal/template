@@ -3758,6 +3758,141 @@ class ReferencesTests(unittest.TestCase):
             )
 
 
+class InstructionsTests(unittest.TestCase):
+    """Each tracked `CLAUDE.md` becomes `AGENTS.md` under update's rules."""
+
+    FILES: ClassVar[dict[str, str]] = {
+        "AGENTS.md": "# Payload contract\n",
+        "CLAUDE.md": "# Destination contract\n",
+        "apps/ledger/CLAUDE.md": "# Ledger\n",
+        "vendor/lib/CLAUDE.md": "# Upstream\n",
+        ".claude/CLAUDE.md": "# Dot folder\n",
+    }
+
+    def _candidate(self, directory: str, manifest: bool = True) -> list[str]:
+        candidate = Path(directory) / "candidate"
+        for name, text in self.FILES.items():
+            (candidate / name).parent.mkdir(parents=True, exist_ok=True)
+            (candidate / name).write_text(text)
+        git("init", "-q", "-b", "main", cwd=candidate)
+        if manifest:
+            write_record(
+                candidate,
+                "0" * 40,
+                overrides=[{"path": "apps/ledger/CLAUDE.md", "reason": "ledger's own"}],
+            )
+        git("add", "-A", cwd=candidate)
+        return ["instructions", *records(candidate), "--candidate", str(candidate)]
+
+    def test_renames_nested_files_and_leaves_the_rest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = run(*self._candidate(directory))
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            record = json.loads(result.stdout)
+            self.assertEqual(
+                record["moved"],
+                [
+                    {
+                        "path": "apps/ledger/AGENTS.md",
+                        "action": "move",
+                        "old_path": "apps/ledger/CLAUDE.md",
+                    }
+                ],
+            )
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in record["left"]],
+                [
+                    (".claude/CLAUDE.md", "dot-folder"),
+                    ("CLAUDE.md", "agents-md-exists"),
+                ],
+            )
+            self.assertEqual(
+                record["remaining"],
+                [".claude/CLAUDE.md", "CLAUDE.md", "vendor/lib/CLAUDE.md"],
+            )
+            candidate = Path(directory) / "candidate"
+            manifest = json.loads((candidate / ".repo-template.json").read_text())
+            self.assertEqual(
+                [entry["path"] for entry in manifest["generation"]["overrides"]],
+                ["apps/ledger/AGENTS.md"],
+            )
+            staged = git_output(
+                "diff", "--cached", "--name-status", "-M", cwd=candidate
+            )
+            self.assertIn("apps/ledger/AGENTS.md", staged)
+
+    def test_a_rerun_still_reports_disagreeing_manifest_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            arguments = self._candidate(directory)
+            candidate = Path(directory) / "candidate"
+            write_record(
+                candidate,
+                "0" * 40,
+                overrides=[
+                    {"path": "apps/ledger/CLAUDE.md", "reason": "old"},
+                    {"path": "apps/ledger/AGENTS.md", "reason": "new"},
+                ],
+            )
+            git("add", "-A", cwd=candidate)
+
+            first = run(*arguments)
+            second = run(*arguments)
+
+            for result in (first, second):
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(
+                    ("apps/ledger/CLAUDE.md", "manifest-entries-differ"),
+                    [
+                        (entry["path"], entry["reason"])
+                        for entry in json.loads(result.stdout)["left"]
+                    ],
+                )
+
+    def test_a_rerun_finishes_an_agreeing_manifest_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            arguments = self._candidate(directory)
+            candidate = Path(directory) / "candidate"
+            git("mv", "apps/ledger/CLAUDE.md", "apps/ledger/AGENTS.md", cwd=candidate)
+
+            result = run(*arguments)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            manifest = json.loads((candidate / ".repo-template.json").read_text())
+            self.assertEqual(
+                [entry["path"] for entry in manifest["generation"]["overrides"]],
+                ["apps/ledger/AGENTS.md"],
+            )
+
+    def test_a_rerun_keeps_entries_in_folders_the_rename_skips(self) -> None:
+        kept = [".claude/CLAUDE.md", "vendor/lib/CLAUDE.md"]
+        with tempfile.TemporaryDirectory() as directory:
+            arguments = self._candidate(directory)
+            candidate = Path(directory) / "candidate"
+            manifest = json.loads((candidate / ".repo-template.json").read_text())
+            manifest["ownership"] += [
+                {"path": path, "mode": "product"} for path in kept
+            ]
+            (candidate / ".repo-template.json").write_text(json.dumps(manifest))
+            git("add", "-A", cwd=candidate)
+            self.assertEqual(run(*arguments).returncode, 0)
+            # The hand merge a dot-folder file asks for, and a vendored file gone.
+            git("rm", "-qf", *kept, cwd=candidate)
+
+            result = run(*arguments)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            manifest = json.loads((candidate / ".repo-template.json").read_text())
+            self.assertEqual([e["path"] for e in manifest["ownership"]][-2:], kept)
+
+    def test_refuses_without_a_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = run(*self._candidate(directory, manifest=False))
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("write the manifest before renaming", result.stderr)
+
+
 class DecideTests(unittest.TestCase):
     """Judgements recorded once, for both renderers."""
 

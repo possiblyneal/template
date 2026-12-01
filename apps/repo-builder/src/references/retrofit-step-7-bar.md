@@ -27,7 +27,14 @@ Part of [Retrofit](retrofit.md). Nothing here reaches the network. In order: the
 
 **Then write the `AGENTS.md` the disposition chose**, merged where it chose a merge, so it describes the whole run and the bar measures it. It is written before the bar and after its collision is disposed.
 
-**A destination still on `CLAUDE.md` ends with none.** Claude Code reads `AGENTS.md` only where no `CLAUDE.md` exists at or above the working directory. Preflight reports the root one as the payload `AGENTS.md`'s collision, `held_as: CLAUDE.md`: dispose it as above, then `git mv` the chosen text to `AGENTS.md` and delete the old name. Rename every other tracked nested `CLAUDE.md` to `AGENTS.md` beside it with `git mv`, outside a `vendor/` folder, and rewrite the tracked docs naming the old path. One inside a dot folder (any path part starting with `.`, such as `.claude/CLAUDE.md`) is not renamed, since no `AGENTS.md` belongs there: merge its text into the nearest `AGENTS.md` outside the dot folder and delete it, because a `.claude/CLAUDE.md` left in place hides the root `AGENTS.md` from Claude Code. Confirm `git ls-files` shows no `CLAUDE.md`.
+**A destination still on `CLAUDE.md` ends with none.** Claude Code reads `AGENTS.md` only where no `CLAUDE.md` exists at or above the working directory. Preflight reports the root one as the payload `AGENTS.md`'s collision, `held_as: CLAUDE.md`: dispose it as above, write the chosen text to `AGENTS.md`, and `git rm` the old name. Then rename the rest, from this repository:
+
+```bash
+python3 apps/repo-builder/src/scripts/retrofit.py instructions \
+  --candidate <candidate> --records <records>
+```
+
+`instructions` applies an update's rename rules: it `git mv`s each tracked `CLAUDE.md` to `AGENTS.md` beside it outside a `vendor/` folder, carries each renamed path's manifest entries along, and records `moved`, `left` and `remaining`. A `left` entry is yours to finish. `dot-folder` (any path part starting with `.`, such as `.claude/CLAUDE.md`) is never renamed, since no `AGENTS.md` belongs there: merge its text into the nearest `AGENTS.md` outside the dot folder and delete it, because a `.claude/CLAUDE.md` left in place hides the root `AGENTS.md` from Claude Code. `agents-md-exists` means two files hold text for one folder: merge them into the `AGENTS.md` and delete the `CLAUDE.md`. `manifest-entries-differ` means the old and new names carry disagreeing manifest entries: merge them by hand. Rewrite the tracked docs naming an old `CLAUDE.md` path: `references` lists those for the moves `proofs` records, but not for a file merged away by hand. Run `instructions` again after the merges: it re-checks the manifest entries on every `CLAUDE.md` no longer tracked, so a `manifest-entries-differ` still owed stays in `left`. Expect `left` empty and `remaining` to hold only `vendor/` paths.
 
 The ownership array is the payload's default. **A destination path still matching a managed pattern is a layout failure to fix in step 6**, never an ownership exception written here.
 

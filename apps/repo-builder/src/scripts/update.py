@@ -261,6 +261,21 @@ def manifest_entries_differ(old_path: str) -> dict[str, str]:
     }
 
 
+def instruction_file_kept(path: str) -> str | None:
+    """Why a `CLAUDE.md` at `path` keeps its name: `vendor`, `dot-folder`, or None.
+
+    Vendored trees are third-party text kept verbatim, and no `AGENTS.md`
+    belongs inside a dot folder. The rename and every later manifest check
+    read this one rule, so neither renames what the other leaves.
+    """
+    folders = path.split("/")[:-1]
+    if "vendor" in folders:
+        return "vendor"
+    if any(folder.startswith(".") for folder in folders):
+        return "dot-folder"
+    return None
+
+
 def rename_legacy_instruction_files(
     destination: Path, pending: set[str]
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
@@ -279,14 +294,14 @@ def rename_legacy_instruction_files(
     left: list[dict[str, str]] = []
     tracked = set(preflight.nul_fields(destination, "ls-files", "-z"))
     for old_path in sorted(tracked):
-        parts = old_path.split("/")
+        kept = instruction_file_kept(old_path)
         if (
-            parts[-1] != preflight.LEGACY_INSTRUCTION_FILE
-            or "vendor" in parts[:-1]
+            posixpath.basename(old_path) != preflight.LEGACY_INSTRUCTION_FILE
+            or kept == "vendor"
             or old_path in pending
         ):
             continue
-        if any(part.startswith(".") for part in parts[:-1]):
+        if kept == "dot-folder":
             left.append(
                 {
                     "path": old_path,
