@@ -69,4 +69,43 @@ else
   fail "live worktree was removed or cleanup failed"
 fi
 
+# Exercise Git's installed stages. Calling the script directly cannot catch
+# pre-commit skipping a fileless stage before it invokes the script.
+if command -v pre-commit >/dev/null 2>&1; then
+  for stage in post-checkout post-merge; do
+    fixture "$stage dispatches cleanup"
+    (
+      set -e
+      cd "$work"
+      branch="$(git branch --show-current)"
+      git checkout -qb topic
+      git commit -q --allow-empty -m topic
+      git checkout -q "$branch"
+      {
+        printf 'repos:\n  - repo: local\n    hooks:\n'
+        awk '/^      - id: worktree-cleanup$/ {on=1} on && /^$/ {exit} on' "$repo_root/.pre-commit-config.yaml"
+      } > .pre-commit-config.yaml
+      git add .pre-commit-config.yaml scripts/worktree-cleanup
+      git commit -qm fixture
+      stale_worktree
+      GIT_CONFIG_GLOBAL=/dev/null pre-commit install -t "$stage"
+      if [[ "$stage" == post-checkout ]]; then
+        GIT_CONFIG_GLOBAL=/dev/null git checkout -qb trigger
+      else
+        GIT_CONFIG_GLOBAL=/dev/null git merge -qm merged topic
+      fi
+      ! has_prunable_worktree
+    ) >"$work/dispatch.log" 2>&1
+    status=$?
+    if (( status == 0 )); then
+      pass
+    else
+      fail "$(cat "$work/dispatch.log")"
+    fi
+  done
+else
+  current="checkout and merge dispatch"
+  skip "pre-commit is not installed"
+fi
+
 report

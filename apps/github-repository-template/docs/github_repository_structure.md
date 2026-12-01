@@ -5,7 +5,7 @@ type: Note
 
 ### GitHub Automation
 
-`.github/workflows/ci.yml`: Runs tests, linting, formatting checks, type checks, and builds on every pull request and every push to `main`. On a self-hosted runner, a passing pull request run records the tree it tested as an artifact, and a push whose tree one of those records names skips the checks and goes green; `scripts/ci-tested` decides.
+`.github/workflows/ci.yml`: Runs tests, linting, formatting checks, type checks, and builds on every pull request and every push to `main`. A passing same-repository pull request records its merge tree for landing verification. Self-hosted pushes reuse matching evidence through `scripts/ci-tested`. Hosted runners cache hook environments by OS, architecture, Python version, pre-commit version and hook configuration.
 
 `.github/workflows/release.yml`: Validates a tagged release and publishes it, both through `scripts/release`.
 
@@ -47,7 +47,7 @@ The specific operating parameters for the AI agent.
 
 `.mcp.json`: Configures Model Context Protocol servers for this project. Ships empty.
 
-`CLAUDE.md`: The project's six-section work contract. It ships the shared Layout under Contracts and Commands under Commands & Verification. The first session fills the repository's Child Index.
+`CLAUDE.md`: The project's six-section work contract. It ships the shared Layout under Contracts and Commands under Commands & Verification. The first session fills the repository's Child Index. Run `scripts/structure --guide` for detailed placement rules.
 
 `CLAUDE.local.md`: Personal, per-machine instructions loaded alongside `CLAUDE.md`, excluded by `.gitignore`. Not shipped.
 

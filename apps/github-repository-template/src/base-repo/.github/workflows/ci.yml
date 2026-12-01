@@ -62,6 +62,20 @@ jobs:
         if: steps.tested.outputs.skip != 'true'
         run: pipx install pre-commit
 
+      - name: Identify hosted hook environment
+        if: runner.environment == 'github-hosted' && steps.tested.outputs.skip != 'true'
+        id: hooks
+        run: |
+          echo "python=$(python3 -c 'import platform; print(platform.python_version())')" >> "$GITHUB_OUTPUT"
+          echo "pre_commit=$(pre-commit --version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache hosted hook environments
+        if: runner.environment == 'github-hosted' && steps.tested.outputs.skip != 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/pre-commit
+          key: hooks-${{ runner.os }}-${{ runner.arch }}-${{ steps.hooks.outputs.python }}-${{ steps.hooks.outputs.pre_commit }}-${{ hashFiles('.pre-commit-config.yaml') }}
+
       # Before the toolchains, since these install none and verify both the
       # language-capabilities wiring and the local/hosted check boundary.
       - name: Verify repository scripts
@@ -88,13 +102,12 @@ jobs:
         if: steps.tested.outputs.skip != 'true'
         run: scripts/ci
 
-      # The tree this run just passed, the merge ref's, for scripts/ci-tested
-      # on the push that lands it. Reached only when every check above passed.
+      # Record the event merge tree for landing and self-hosted push verification.
       - name: Name the tested tree
         id: tree
-        if: github.event_name == 'pull_request' && vars.RUNNER != ''
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         run: |
-          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree"
+          git rev-parse "$GITHUB_SHA^{tree}" > "$RUNNER_TEMP/tested-tree"
           echo "tree=$(cat "$RUNNER_TEMP/tested-tree")" >> "$GITHUB_OUTPUT"
 
       - name: Record the tested tree
@@ -103,4 +116,5 @@ jobs:
         with:
           name: ci-tested-tree-${{ steps.tree.outputs.tree }}
           path: ${{ runner.temp }}/tested-tree
+          overwrite: true
           retention-days: 30
