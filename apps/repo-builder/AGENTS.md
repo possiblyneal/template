@@ -83,7 +83,7 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
     - `product-owned` — including a rename whose old path is product-owned, a `CLAUDE.md` one still renamed in place;
     - `agents-md-exists` — a tracked `CLAUDE.md` whose folder already holds `AGENTS.md`;
     - `dot-folder` — a tracked `CLAUDE.md` inside a dot folder, where no `AGENTS.md` belongs, whose text the flow merges into the nearest `AGENTS.md` outside it;
-    - `manifest-entries-differ` — a `CLAUDE.md` whose ownership or override entry says otherwise than the `AGENTS.md` entry already in the same list;
+    - `manifest-entries-differ` — a `CLAUDE.md` whose ownership or override entry says otherwise than the `AGENTS.md` entry already in the same list, reported beside the file's own rename or `left` entry;
     - `codeql-omitted-by-choice`.
 
     The manifest's `CLAUDE.md` entries follow a `CLAUDE.md` rename it leaves as well as one it lands, since the hand reconcile ends under `AGENTS.md`. Where the list already names `AGENTS.md`, an agreeing `CLAUDE.md` entry is dropped; a disagreeing one keeps every entry as it is and is `left` as `manifest-entries-differ`.
