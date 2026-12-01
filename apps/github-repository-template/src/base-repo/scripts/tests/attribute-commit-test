@@ -344,14 +344,28 @@ else
   fail "the message parses as: $(trailers "$out")"
 fi
 
-# A Codex shell started from a Claude Code session inherits its variables;
-# the innermost agent wrote the commit.
-fixture "a Codex entry wins over the enclosing Claude Code session's"
+# Claude Code started from a Codex call inherits that call's IDs, but its own
+# shell runs the commit, so its entry names the model.
+fixture "a Claude Code entry wins over the enclosing Codex call's"
 entry sess-1 glm-5.1 "$(commit_cmd)"
 codex_entry thread-1 exec-1 gpt-6.2-sol
 out="$(claude_rewrite "feat: add a thing
 
 A body." "$(commit_cmd)" CLAUDE_CODE_SESSION_ID=sess-1 CODEX_THREAD_ID=thread-1 CODEX_TOOL_CALL_ID=exec-1)"
+if [[ "$(trailers "$out")" == "Generated-By: glm-5.1" ]]; then
+  pass
+else
+  fail "the message parses as: $(trailers "$out")"
+fi
+
+# Codex started from Claude Code inherits its variables, but Claude Code's
+# shell runs Codex, not the commit; env stands in for Codex between them.
+fixture "a Codex entry names the model under an enclosing Claude Code session"
+entry sess-1 glm-5.1 "$(commit_cmd)"
+codex_entry thread-1 exec-1 gpt-6.2-sol
+out="$(claude_rewrite "feat: add a thing
+
+A body." "env $(commit_cmd)" CLAUDE_CODE_SESSION_ID=sess-1 CODEX_THREAD_ID=thread-1 CODEX_TOOL_CALL_ID=exec-1)"
 if [[ "$(trailers "$out")" == "Generated-By: gpt-6.2-sol" ]]; then
   pass
 else
@@ -367,6 +381,20 @@ if [[ -z "$(trailers "$out")" ]]; then
   pass
 else
   fail "a trailer was inserted: $(trailers "$out")"
+fi
+
+# An entry that cannot be read leaves the commit unattributed, not aborted.
+fixture "an unreadable Codex entry inserts nothing"
+codex_entry thread-1 exec-1 gpt-6.2-sol
+chmod 000 "$work/cache/codex-commit-model/thread-1/exec-1"
+msg_file="$work/COMMIT_EDITMSG"
+printf 'feat: add a thing\n\nA body.\n' > "$msg_file"
+if (cd "$work" && env -u CLAUDE_COMMIT_MODEL -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID \
+  XDG_CACHE_HOME="$work/cache" CODEX_THREAD_ID=thread-1 CODEX_TOOL_CALL_ID=exec-1 \
+  "$script" "$msg_file" > /dev/null 2>&1) && [[ -z "$(trailers "$(cat "$msg_file")")" ]]; then
+  pass
+else
+  fail "the script failed or inserted: $(trailers "$(cat "$msg_file")")"
 fi
 
 fixture "a malformed Codex call ID is not read"

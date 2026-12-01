@@ -30,9 +30,10 @@ set -euo pipefail
 # CODEX_TOOL_CALL_ID, the same IDs its PreToolUse hook receives as session_id
 # and tool_use_id, so that hook writes the model ID as the first line of
 # ${XDG_CACHE_HOME:-~/.cache}/codex-commit-model/<thread id>/<call id> and
-# this reads the one entry for the running call. It is read before the
-# Claude Code entries, since a Codex shell started from a Claude Code session
-# inherits that session's variables and the innermost agent wrote the commit.
+# this reads the one entry for the running call. Either agent's shell
+# inherits the other's variables when one is started from the other, so the
+# Claude Code entries are read first: they match only when Claude Code's own
+# shell is running this commit, which it is not when it started Codex.
 #
 # When the message has no Generated-By trailer, this inserts one from
 # whichever source it finds. With neither the author writes the trailer. An
@@ -161,13 +162,15 @@ session_model() {
 }
 
 # Prints the model the Codex hook recorded for the running tool call, or
-# nothing. Both IDs are joined into a path, so only plain IDs are read.
+# nothing. Both IDs are joined into a path, so only plain IDs are read. An
+# entry that cannot be read is no entry: a failed read here would abort the
+# commit under set -e instead of leaving it unattributed.
 codex_model() {
   local thread="${CODEX_THREAD_ID:-}" call="${CODEX_TOOL_CALL_ID:-}" entry
   [[ "$thread" =~ ^[A-Za-z0-9-]+$ && "$call" =~ ^[A-Za-z0-9-]+$ ]] || return 0
   entry="${XDG_CACHE_HOME:-$HOME/.cache}/codex-commit-model/$thread/$call"
   [[ -f "$entry" ]] || return 0
-  head -n 1 "$entry"
+  head -n 1 "$entry" 2>/dev/null || :
 }
 
 # --check, at commit-msg: a Generated-By trailer must name a model ID. The
@@ -194,8 +197,8 @@ fi
 
 # A context-window suffix such as [1m] is a setting, not part of the model ID.
 model="${CLAUDE_COMMIT_MODEL:-}"
-[[ -n "$model" ]] || model="$(codex_model)"
 [[ -n "$model" ]] || model="$(session_model)"
+[[ -n "$model" ]] || model="$(codex_model)"
 model="${model%%\[*}"
 
 # Claude Code's own Co-Authored-By names the model by display name. Where the
