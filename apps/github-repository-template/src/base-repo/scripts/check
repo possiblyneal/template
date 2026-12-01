@@ -133,8 +133,20 @@ ci_args=()
 if (( ${#fast[@]} )); then
   ci_args=(--no-build)
 fi
+# The pair runs as a job-control background job, in a process group of its own. A
+# plain background job ignores SIGINT, and then cannot take it back. Here the gate
+# forwards INT and TERM to it, so either one still stops the pair and waits for it.
+set -m
 CHECK_TIMING_FILE="$timing_file" SCRIPT_TESTS_TIMING_FILE="${timing_dir:+$timing_dir/script-tests}" \
-  scripts/ci-with-script-tests "${ci_args[@]}"
+  scripts/ci-with-script-tests "${ci_args[@]}" &
+pair_pid=$!
+set +m
+trap 'kill -TERM "$pair_pid" 2>/dev/null || true; wait "$pair_pid"; exit 143' TERM
+trap 'kill -INT "$pair_pid" 2>/dev/null || true; wait "$pair_pid"; exit 130' INT
+ci_status=0
+wait "$pair_pid" || ci_status=$?
+trap - INT TERM
+(( ci_status == 0 )) || exit "$ci_status"
 
 # The security workflow blocks a pull request the same way the CI workflow does,
 # so leaving it out here means finding out on the pull request instead of before

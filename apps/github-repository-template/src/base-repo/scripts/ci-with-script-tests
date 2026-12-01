@@ -30,7 +30,8 @@ set -m
 (
   start=$SECONDS
   status=0
-  scripts/script-tests </dev/null || status=$?
+  # The gate's CHECK_TIMING_FILE is ci's; the suites must not write to it.
+  env -u CHECK_TIMING_FILE scripts/script-tests </dev/null || status=$?
   if [[ -n "${SCRIPT_TESTS_TIMING_FILE:-}" ]]; then
     { printf 'script-tests %ss\n' "$((SECONDS - start))" > "$SCRIPT_TESTS_TIMING_FILE"; } 2>/dev/null || true
   fi

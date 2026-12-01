@@ -150,6 +150,16 @@ else
   fail "wanted both language timings: $out"
 fi
 
+gate_fixture "script tests do not write to the gate's ci timing file"
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\nprintf "build/go 0s\\n" >> "${CHECK_TIMING_FILE:-/dev/null}"\n' > "$work/scripts/script-tests"
+out="$(cd "$work" && scripts/check 2>&1)"
+if ! grep -q 'build/go' <<< "$out"; then
+  pass
+else
+  fail "suite timing leaked into the gate summary: $out"
+fi
+
 gate_fixture "timing write failure preserves the step status"
 # shellcheck disable=SC2016
 printf '#!/usr/bin/env bash\nfor d in tmp/check-timing.*; do mkdir "$d/stages"; done\nexit 9\n' > "$work/scripts/doctor"
