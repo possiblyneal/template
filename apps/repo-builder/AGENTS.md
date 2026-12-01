@@ -66,7 +66,7 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
   - `apply` — runs `update_preflight` and lands every delta path that needs no judgment, staged, at the payload's mode read from the target commit. A delta adding
     `scripts/libs/pytest_sandbox.py` to a destination whose root `pyproject.toml` does not declare both `pytest-xdist` and `pytest-randomly` is refused before any write. It lands:
     - an unmodified path;
-    - a `current` path the destination already holds at the target;
+    - a `current` path the destination already holds at the target, including a rename it already made, read at the new name when the old is gone (its old name reported `already-absent`);
     - an absent add;
     - an expired override;
     - a deletion the destination already made;

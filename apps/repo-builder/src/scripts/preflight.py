@@ -580,9 +580,14 @@ def mark_destination_state(
 
     A destination file that already equals the payload's new blob at the
     target reads `current`, checked before `modified`: nothing is left to
-    reconcile, and `apply` lands it as it would any write. Deletions and
-    renames never read `current`; a rename's destination name is not the new
-    path, so equality there proves nothing.
+    reconcile, and `apply` lands it as it would any write. Deletions never
+    read `current`, nor does a rename read at its old name: that name is not
+    the new path, so equality there proves nothing.
+
+    A rename whose old name the destination no longer holds may have been
+    made by hand, so it is read at the new name instead: `current` where that
+    equals the target's blob, `modified` where it holds anything else, and
+    `absent` only where both names are gone.
 
     A path the record already settled is skipped: step 4 gives it none of the
     four rules, so computing a state for it is two git calls nothing reads.
@@ -593,8 +598,26 @@ def mark_destination_state(
             continue
         path = str(change.get("old_path", change["path"]))
         destination_file = destination / path
+        new_path = change.get("new_path")
         if not destination_file.is_file():
-            change["destination_state"] = "absent"
+            moved_to = destination / str(new_path) if new_path else None
+            if moved_to is None or not moved_to.is_file():
+                change["destination_state"] = "absent"
+                continue
+            new = run_git(
+                template_repo,
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                f"{target}:{prefix}/{new_path}",
+                check=False,
+            )
+            held = git_output(destination, "hash-object", "--", str(moved_to))
+            change["destination_state"] = (
+                "current"
+                if new.returncode == 0 and new.stdout.strip() == held
+                else "modified"
+            )
             continue
         destination_blob = git_output(
             destination, "hash-object", "--", str(destination_file)
@@ -630,7 +653,6 @@ def mark_destination_state(
         # move, a directory included, which is why this asks `exists` where the
         # old name asks `is_file`: that one is read as a blob and this one is
         # only in the way.
-        new_path = change.get("new_path")
         if (
             state == "unmodified"
             and new_path

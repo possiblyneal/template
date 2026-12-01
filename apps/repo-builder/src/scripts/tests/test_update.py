@@ -740,6 +740,62 @@ class InstructionFileRenameTests(unittest.TestCase):
             self.assertIn("AGENTS.md", ownership_paths(fixture))
             self.assertNotIn("CLAUDE.md", ownership_paths(fixture))
 
+    def test_a_rename_the_destination_already_made_reads_current(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": TEN},
+                {"CLAUDE.md": None, "AGENTS.md": TEN_REWRITTEN},
+                held={"CLAUDE.md": None, "AGENTS.md": TEN_REWRITTEN},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(result["left"], [])
+            self.assertEqual(result["applied_paths"]["already-current"], ["AGENTS.md"])
+            self.assertEqual(
+                result["removed"], [{"path": "CLAUDE.md", "action": "already-absent"}]
+            )
+
+    def test_a_detected_rename_the_destination_already_made_reads_current(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"scripts/old": LINES},
+                {"scripts/new": TEMPLATE_EDIT},
+                moves={"scripts/old": "scripts/new"},
+                held={"scripts/old": None, "scripts/new": TEMPLATE_EDIT},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(result["left"], [])
+            self.assertEqual(
+                result["applied_paths"]["already-current"], ["scripts/new"]
+            )
+            self.assertEqual(
+                result["removed"], [{"path": "scripts/old", "action": "already-absent"}]
+            )
+
+    def test_a_rename_the_destination_made_and_edited_is_left_modified(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(
+                directory,
+                {"CLAUDE.md": TEN},
+                {"CLAUDE.md": None, "AGENTS.md": TEN_REWRITTEN},
+                held={"CLAUDE.md": None, "AGENTS.md": TEN_HELD},
+            )
+
+            result = fixture.command("apply")
+
+            self.assertEqual(
+                [(entry["path"], entry["reason"]) for entry in result["left"]],
+                [("AGENTS.md", "modified")],
+            )
+            self.assertEqual((fixture.destination / "AGENTS.md").read_text(), TEN_HELD)
+
     def test_a_conflicted_root_rename_still_renames_the_manifest_entry(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = Fixture(

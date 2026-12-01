@@ -611,6 +611,14 @@ def apply_update(arguments: argparse.Namespace) -> dict[str, object]:
                 }
             )
             continue
+        if old_path and change.get("destination_state") == "current":
+            # The destination made this rename itself and holds the target's
+            # text: the old name is already gone and the new one current.
+            write_payload(destination, template_repo, target, subtree, path)
+            applied.setdefault("already-current", []).append(path)
+            applied.setdefault("already-absent", []).append(old_path)
+            removed.append({"path": old_path, "action": "already-absent"})
+            continue
         landed = apply_one(change, destination, template_repo, target, subtree)
         applied.setdefault(landed["action"], []).append(landed["path"])
         if landed["action"] not in ("write", "already-current"):
