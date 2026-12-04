@@ -1,0 +1,269 @@
+#!/usr/bin/env bash
+# Tests scripts/schedules through its command line: check and apply against a
+# stubbed Orca CLI that keeps its automations in a JSON file and logs every
+# call. Covers the absent CLI, a first and a repeated apply, each way the host
+# can differ from schedules.json (unregistered, drifted, undeclared), a prompt
+# carrying quotes, backslashes and newlines, a malformed or missing schedule
+# file, and the schedule file this repository ships.
+set -uo pipefail
+
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=libs/harness.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/libs/harness.sh"
+
+# The Orca CLI as scripts/schedules uses it: automations list, create, edit and
+# remove over one JSON array in $ORCA_STATE/automations.json, each call logged
+# to $ORCA_STATE/calls. A record carries the fields the real CLI returns for
+# the flags it was given.
+orca_stub() {
+  mkdir -p "$work/orca"
+  echo '[]' > "$work/orca/automations.json"
+  stub orca-ide <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+state="$ORCA_STATE/automations.json"
+printf '%s\n' "$1 $2" >> "$ORCA_STATE/calls"
+[[ -e "$ORCA_STATE/broken" ]] && exit 1
+[[ "$1" == automations ]] || exit 2
+sub="$2"
+shift 2
+id=""
+[[ "$sub" == edit || "$sub" == remove ]] && { id="$1"; shift; }
+fields='{}'
+while (( $# > 0 )); do
+  case "$1" in
+    --name) fields="$(jq --arg v "$2" '.name = $v' <<<"$fields")"; shift 2 ;;
+    --trigger) fields="$(jq --arg v "$2" '.rrule = $v' <<<"$fields")"; shift 2 ;;
+    --prompt) fields="$(jq --arg v "$2" '.prompt = $v' <<<"$fields")"; shift 2 ;;
+    --precheck) fields="$(jq --arg v "$2" '.precheck = {command: $v, timeoutSeconds: 60}' <<<"$fields")"; shift 2 ;;
+    --base-branch) fields="$(jq --arg v "$2" '.baseBranch = $v' <<<"$fields")"; shift 2 ;;
+    --provider) fields="$(jq --arg v "$2" '.agentId = $v' <<<"$fields")"; shift 2 ;;
+    --repo) fields="$(jq --arg v "${2#path:}" '.runContext = {path: $v}' <<<"$fields")"; shift 2 ;;
+    --workspace-mode) fields="$(jq --arg v "${2//-/_}" '.workspaceMode = $v' <<<"$fields")"; shift 2 ;;
+    --enabled) fields="$(jq '.enabled = true' <<<"$fields")"; shift ;;
+    --disabled) fields="$(jq '.enabled = false' <<<"$fields")"; shift ;;
+    --json) shift ;;
+    *) echo "orca stub: unknown flag $1" >&2; exit 2 ;;
+  esac
+done
+next="$(mktemp)"
+case "$sub" in
+  list) jq '{ok: true, result: {automations: .}}' "$state"; exit ;;
+  create) jq --argjson f "$fields" '. + [{id: "id-\(length + 1)", enabled: true} + $f]' "$state" > "$next" ;;
+  edit) jq --arg id "$id" --argjson f "$fields" 'map(if .id == $id then . + $f else . end)' "$state" > "$next" ;;
+  remove) jq --arg id "$id" 'map(select(.id != $id))' "$state" > "$next" ;;
+  *) exit 2 ;;
+esac
+mv "$next" "$state"
+echo '{"ok": true}'
+STUB
+}
+
+# schedule <job json...>: writes schedules.json holding those jobs.
+schedule() {
+  local jobs
+  jobs="$(printf '%s\n' "$@" | jq -s .)"
+  jq -n --argjson jobs "$jobs" '{jobs: $jobs}' > "$work/schedules.json"
+}
+
+weekly='"trigger": "FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0"'
+settings_job="{\"name\": \"repo-settings\", $weekly, \"prompt\": \"Run the settings check.\", \"precheck\": \"! scripts/repo-settings check\"}"
+
+# A repository whose origin is o/r, with the Orca stub and one declared job.
+fixture() {
+  scratch_repo
+  current="$1"
+  git -C "$work" remote add origin https://github.com/o/r.git
+  orca_stub
+  schedule "$settings_job"
+}
+
+schedules() {
+  (cd "$work" && ORCA_STATE="$work/orca" scripts/schedules "$@" 2>&1)
+}
+
+# One field of the automation carrying a name, read from the stub's state.
+automation() {
+  jq -r --arg n "$1" ".[] | select(.name == \$n) | $2" "$work/orca/automations.json"
+}
+
+# How many calls of one kind the stub has logged.
+calls() {
+  [[ -e "$work/orca/calls" ]] || { echo 0; return; }
+  grep -c "^automations $1\$" "$work/orca/calls" || true
+}
+
+assert_line() {
+  if grep -qE "$1" <<<"$out"; then
+    pass
+  else
+    fail "wanted '$1' in: $out"
+  fi
+}
+
+assert_eq() {
+  if [[ "$1" == "$2" ]]; then
+    pass
+  else
+    fail "$3: wanted '$2', got '$1'"
+  fi
+}
+
+echo "schedules-test"
+
+if ! command -v jq > /dev/null 2>&1; then
+  skip "jq is not installed"
+  report
+  exit
+fi
+
+fixture "check without the Orca CLI is unavailable"
+out="$(PATH="$(minimal_path bash dirname jq git)" schedules check)"
+status=$?
+assert_line '^orca +unavailable'
+assert_eq "$(( status != 0 ))" 1 "exit status"
+
+fixture "apply without the Orca CLI is unavailable"
+out="$(PATH="$(minimal_path bash dirname jq git)" schedules apply)"
+status=$?
+assert_line '^orca +unavailable'
+assert_eq "$(( status != 0 ))" 1 "exit status"
+
+fixture "an Orca CLI that fails to list is unavailable"
+touch "$work/orca/broken"
+out="$(schedules check)"
+status=$?
+assert_line '^orca +unavailable'
+assert_eq "$(( status != 0 ))" 1 "exit status"
+
+fixture "apply registers each job as an automation named owner/repo:job"
+git -C "$work" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+out="$(schedules apply)"
+status=$?
+assert_eq "$status" 0 "exit status"
+assert_line '^repo-settings +pass +created'
+assert_eq "$(automation o/r:repo-settings .rrule)" "FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0" "trigger"
+assert_eq "$(automation o/r:repo-settings .prompt)" "Run the settings check." "prompt"
+assert_eq "$(automation o/r:repo-settings .precheck.command)" "! scripts/repo-settings check" "precheck"
+assert_eq "$(automation o/r:repo-settings .workspaceMode)" "new_per_run" "workspace mode"
+assert_eq "$(automation o/r:repo-settings .baseBranch)" "trunk" "base branch"
+assert_eq "$(automation o/r:repo-settings .runContext.path)" "$work" "repository"
+assert_eq "$(automation o/r:repo-settings .enabled)" "true" "enabled"
+
+fixture "an ssh origin names the same owner and repository"
+git -C "$work" remote set-url origin git@github.com:o/r.git
+out="$(schedules apply)"
+assert_eq "$(automation o/r:repo-settings .baseBranch)" "main" "base branch without origin/HEAD"
+
+fixture "a second apply changes nothing"
+schedules apply > /dev/null
+before="$(cat "$work/orca/automations.json")"
+out="$(schedules apply)"
+status=$?
+assert_eq "$status" 0 "exit status"
+assert_line '^repo-settings +pass +unchanged'
+assert_eq "$(cat "$work/orca/automations.json")" "$before" "automations"
+assert_eq "$(calls create)" 1 "create calls"
+assert_eq "$(calls edit)" 0 "edit calls"
+assert_eq "$(calls remove)" 0 "remove calls"
+
+fixture "check passes when the host matches the file"
+schedules apply > /dev/null
+out="$(schedules check)"
+status=$?
+assert_eq "$status" 0 "exit status"
+assert_line '^repo-settings +pass'
+
+fixture "check fails naming a job that is not registered"
+out="$(schedules check)"
+status=$?
+assert_line '^repo-settings +FAIL +not registered'
+assert_eq "$(( status != 0 ))" 1 "exit status"
+assert_eq "$(calls create)" 0 "create calls"
+
+fixture "check fails naming a job whose trigger differs, and apply repairs it"
+schedules apply > /dev/null
+schedule "${settings_job/BYDAY=MO/BYDAY=TU}"
+out="$(schedules check)"
+status=$?
+assert_line '^repo-settings +FAIL +.*trigger'
+assert_eq "$(( status != 0 ))" 1 "exit status"
+assert_eq "$(calls edit)" 0 "edit calls from check"
+out="$(schedules apply)"
+assert_line '^repo-settings +pass +updated.*trigger'
+assert_eq "$(automation o/r:repo-settings .rrule)" "FREQ=WEEKLY;BYDAY=TU;BYHOUR=9;BYMINUTE=0" "trigger"
+assert_eq "$(automation o/r:repo-settings .id)" "id-1" "the same automation"
+
+fixture "a prompt with quotes, backslashes and newlines registers verbatim"
+prompt=$'Say "go" and it\'s done.\nPath C:\\tmp $HOME `id`'
+schedule "$(jq -n --arg p "$prompt" '{name: "odd", trigger: "FREQ=WEEKLY;BYDAY=FR", prompt: $p, precheck: "test -n \"$x\""}')"
+out="$(schedules apply)"
+assert_eq "$(automation o/r:odd .prompt)" "$prompt" "prompt"
+# shellcheck disable=SC2016  # the literal text is the expected value
+assert_eq "$(automation o/r:odd .precheck.command)" 'test -n "$x"' "precheck"
+out="$(schedules check)"
+assert_line '^odd +pass'
+
+fixture "an undeclared automation of this repository fails check and apply removes it"
+schedules apply > /dev/null
+jq '. + [{id: "stale", name: "o/r:gone", enabled: true}, {id: "other", name: "o/other:repo-settings", enabled: true}]' \
+  "$work/orca/automations.json" > "$work/orca/next" && mv "$work/orca/next" "$work/orca/automations.json"
+out="$(schedules check)"
+status=$?
+assert_line '^gone +FAIL +.*not declared'
+assert_eq "$(( status != 0 ))" 1 "exit status"
+out="$(schedules apply)"
+assert_line '^gone +pass +removed'
+assert_eq "$(automation o/r:gone .id)" "" "the undeclared automation"
+assert_eq "$(automation o/other:repo-settings .id)" "other" "another repository's automation"
+
+fixture "a missing schedule file fails loudly"
+rm "$work/schedules.json"
+out="$(schedules apply)"
+status=$?
+assert_line '^schedules +FAIL +.*schedules\.json'
+assert_eq "$(( status != 0 ))" 1 "exit status"
+assert_eq "$(calls create)" 0 "create calls"
+
+fixture "a schedule file that is not JSON fails loudly"
+echo '{"jobs": [' > "$work/schedules.json"
+out="$(schedules check)"
+status=$?
+assert_line '^schedules +FAIL'
+assert_eq "$(( status != 0 ))" 1 "exit status"
+
+fixture "a job missing its precheck fails loudly"
+schedule "{\"name\": \"repo-settings\", $weekly, \"prompt\": \"p\"}"
+out="$(schedules apply)"
+status=$?
+assert_line '^schedules +FAIL +.*precheck'
+assert_eq "$(( status != 0 ))" 1 "exit status"
+assert_eq "$(calls create)" 0 "create calls"
+
+fixture "two jobs with one name fail loudly"
+schedule "$settings_job" "$settings_job"
+out="$(schedules apply)"
+status=$?
+assert_line '^schedules +FAIL +.*repo-settings'
+assert_eq "$(( status != 0 ))" 1 "exit status"
+
+fixture "a repository with no origin fails loudly"
+git -C "$work" remote remove origin
+out="$(schedules apply)"
+status=$?
+assert_line '^schedules +FAIL +.*origin'
+assert_eq "$(( status != 0 ))" 1 "exit status"
+
+fixture "the shipped schedule file registers the hosted settings check"
+cp "$harness_root/schedules.json" "$work/schedules.json"
+out="$(schedules apply)"
+status=$?
+assert_eq "$status" 0 "exit status"
+assert_eq "$(automation o/r:repo-settings .workspaceMode)" "new_per_run" "workspace mode"
+if [[ "$(automation o/r:repo-settings .rrule)" == FREQ=WEEKLY* ]]; then
+  pass
+else
+  fail "the shipped trigger is not weekly: $(automation o/r:repo-settings .rrule)"
+fi
+
+report

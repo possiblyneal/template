@@ -10,7 +10,7 @@ Keep scripts in one directory regardless of caller. Read the script or suite hea
 
 | Caller | Entry points |
 |---|---|
-| Operator | `doctor`, `check`, `fix`, `clean`, `run`, `integration`, `package`, `summarize`, `repo-settings check` |
+| Operator | `doctor`, `check`, `fix`, `clean`, `run`, `integration`, `package`, `summarize`, `repo-settings check`, `schedules check`, `schedules apply` |
 | `.github/` | `ci`, `ci-tested`, `security`, `release`, `detect`, `changelog-check`, `system-packages`, `script-tests` |
 | Pre-commit | `adr-index`, `structure`, `payload-parity`, `attribute-commit` (with `--check` at `commit-msg`), `changelog-check` and `protect-branch` (`pre-push`), `worktree-cleanup` (`post-checkout`, `post-merge`) |
 | Other hooks | `attribute-commit` (`prepare-commit-msg`), `worktree-cleanup --report` (SessionStart) |
@@ -34,7 +34,7 @@ Keep scripts in one directory regardless of caller. Read the script or suite hea
   Capture pipeline output in a variable rather than using a reader that exits early: under `pipefail`, SIGPIPE becomes 141 and can be read as absent.
 - **File mode:** Source `libs/*.sh` and `tests/libs/harness.sh`; omit the shebang and executable bit. Other scripts are executable and extensionless, so pre-commit can identify them by shebang.
 - **Hooks:** `adr-index` and `structure` are hooks, not capabilities. Use `always_run` with no `files:` filter because staged path lists omit deletions.
-- **Hosted state:** Only `repo-settings check` and `ci-tested` (called only by `ci.yml`) inspect hosted GitHub state. Other commands may still need network access.
+- **Hosted state:** Only `repo-settings check` and `ci-tested` (called only by `ci.yml`) inspect hosted GitHub state. Other commands may still need network access. `schedules` reads and writes Orca automations on the local host and never GitHub.
 
 ## Work Guidance
 

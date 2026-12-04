@@ -48,6 +48,7 @@ Use the repository scripts instead of per-language tools. When changing a comman
 | Package a unit | Run `scripts/package [unit]` outside the gate. Executable packaging empties the unit's `dist/` before writing targets; Quadlet packaging validates `deploy/quadlet/`. |
 | Remove build output | Run `scripts/clean` to recursively delete build output and tool caches. |
 | Check hosted settings | Run `scripts/repo-settings check` explicitly with network access and administration visibility. The local gate does not check hosted state. |
+| Register schedules | Run `scripts/schedules apply` to register each job in `schedules.json` as an Orca automation named `<owner>/<repo>:<job>`; `scripts/schedules check` reports whether the host matches the file. Without the Orca CLI both report `unavailable`. |
 
 Only `pass` means a check ran successfully. Distinguish `not-applicable` (nothing to run) from `unavailable` (a required runner is missing) and `FAIL` (the check failed).
 

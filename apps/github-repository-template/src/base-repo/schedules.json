@@ -1,0 +1,10 @@
+{
+  "jobs": [
+    {
+      "name": "repo-settings",
+      "trigger": "FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0",
+      "prompt": "This is the scheduled run `repo-settings`. Run `scripts/repo-settings check` and report each row that is not `pass` or `not-applicable`. Change no hosted setting.",
+      "precheck": "! scripts/repo-settings check"
+    }
+  ]
+}

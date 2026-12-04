@@ -100,6 +100,18 @@ _Avoid_: override, exception, customization
 A superseded gate script is retired when it is deleted and its callers switch to the equivalent payload command, preserving behavior.
 _Avoid_: removed, dropped, deprecated
 
+**Schedule**:
+A job a repository declares in `schedules.json` for the host to start at a fixed time with nobody present. Orca's automation is the host object that carries one.
+_Avoid_: automation, cron job, timer, recurring task
+
+**Scheduled run**:
+One start of a schedule: an agent session in a new worktree from the default branch, begun only when the schedule's precheck finds work.
+_Avoid_: automation run, unattended run, cron run
+
+**Scheduled scope**:
+What a scheduled run may merge: Dependabot patch and minor pull requests and reviewed template updates, each on a green gate. Everything else a scheduled run does ends at an open pull request or an issue.
+_Avoid_: auto-merge scope, safe list, unattended scope
+
 **Candidate**:
 The destination's working copy, built and measured before publication. The pull request asks to change the destination, not the candidate.
 _Avoid_: working copy, staging repo, draft, workspace

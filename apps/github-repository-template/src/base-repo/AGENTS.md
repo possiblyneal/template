@@ -39,4 +39,6 @@ XDG directories and `TMPDIR` into each test's `tmp_path`; the pre-commit, uv, Go
 fixed path, and does not depend on order; the `sandbox-literal-paths` hook rejects a fixed path a test file sends to the filesystem. `@pytest.mark.shared_state("reason")` exempts a test, which the
 Result row then lists. `-n 0` runs serially and `-p no:randomly` unshuffled, for debugging only.
 
+- `scripts/schedules check|apply` — `apply` registers each job in `schedules.json` as an Orca automation named `<owner>/<repo>:<job>`; `check` reports whether the host matches the file.
+
 `ls scripts/` lists the rest, such as `doctor`, `integration`, and `package`.
