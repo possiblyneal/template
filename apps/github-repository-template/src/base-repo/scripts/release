@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Cut a GitHub release for a v1.2.3 tag, from release.yml or by hand. The only
-# script here that writes to GitHub: it runs scripts/ci, packages every unit,
-# and only then creates the tag's release with whatever the units produced.
+# Cut a GitHub release for a v1.2.3 tag, from release.yml or by hand: it runs
+# scripts/ci, packages every unit, and only then creates the tag's release with
+# whatever the units produced.
 #
 #   scripts/release prepare   say whether a release is due and at what version
 #   scripts/release v1.2.3    cut the release for a tag
