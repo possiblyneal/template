@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Keep one issue per workflow for a scheduled run nobody watched. Called by the
+# closing job of a workflow with the workflow's name and the result of each job
+# before it:
+#
+#   scripts/scheduled-run-issue <workflow> <result>...
+#
+# A failed run opens the issue titled "Scheduled <workflow> run failed",
+# labelled needs-triage, or comments on the one already open. A green run, every
+# result success or skipped, closes it. A cancelled run says nothing about the
+# code, so it changes nothing, and so does a run no schedule started: a failed
+# pull request or push already has someone looking at it.
+#
+# Reads GITHUB_EVENT_NAME, GITHUB_REPOSITORY, GITHUB_SERVER_URL and
+# GITHUB_RUN_ID, which Actions sets, and needs gh with a token that may write
+# issues. A gh that fails fails the step: an issue that could not be opened is
+# reported by the run, never dropped.
+
+usage() {
+  echo "Usage: scripts/scheduled-run-issue <workflow> <result>..." >&2
+}
+
+(( $# >= 2 )) || { usage; exit 2; }
+workflow="$1"
+shift
+
+failed=0
+cancelled=0
+for outcome in "$@"; do
+  case "$outcome" in
+    success | skipped) ;;
+    failure) failed=1 ;;
+    cancelled) cancelled=1 ;;
+    *) echo "scheduled-run-issue: '$outcome' is not a job result" >&2; usage; exit 2 ;;
+  esac
+done
+
+if [[ "${GITHUB_EVENT_NAME:-}" != schedule ]]; then
+  echo "Not a scheduled run; nothing to record."
+  exit 0
+fi
+if (( failed == 0 && cancelled == 1 )); then
+  echo "The run was cancelled; the issue is left as it is."
+  exit 0
+fi
+
+command -v jq >/dev/null 2>&1 || { echo "scheduled-run-issue: jq is not installed" >&2; exit 1; }
+
+title="Scheduled $workflow run failed"
+run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+# The search narrows the listing; the title is then matched whole, since a
+# search matches words and would take another workflow's issue for this one's.
+listing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+  --search "\"$title\" in:title" --json number,title)"
+number="$(jq -r --arg t "$title" 'first(.[] | select(.title == $t) | .number) // empty' <<<"$listing")"
+
+if (( failed == 1 )); then
+  if [[ -n "$number" ]]; then
+    gh issue comment "$number" --repo "$GITHUB_REPOSITORY" \
+      --body "The scheduled \`$workflow\` run failed again: $run_url"
+    echo "Commented on issue #$number."
+  else
+    gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label needs-triage \
+      --body "The scheduled \`$workflow\` run failed: $run_url
+
+Opened by the \`$workflow\` workflow's scheduled run. A later failure comments here, and the next green scheduled run closes this issue."
+    echo "Opened an issue."
+  fi
+elif [[ -n "$number" ]]; then
+  gh issue close "$number" --repo "$GITHUB_REPOSITORY" \
+    --comment "The scheduled \`$workflow\` run passed: $run_url"
+  echo "Closed issue #$number."
+else
+  echo "The run passed and no issue is open."
+fi

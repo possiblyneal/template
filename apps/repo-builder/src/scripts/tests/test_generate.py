@@ -995,12 +995,13 @@ def settings_responses(
 
 
 def required_contexts(workflows: Path) -> list[str]:
-    """The job `name:` of every job in ci.yml and security.yml, and of
-    codeql.yml's `scanning`: the contexts every pull request reports."""
+    """The job `name:` of every job in ci.yml, and of security.yml's `security`
+    and codeql.yml's `scanning`: the contexts every pull request reports. The
+    `scheduled-run-issue` job of the last two runs on `schedule` alone."""
     contexts: list[str] = []
     for workflow, only in (
         ("ci.yml", None),
-        ("security.yml", None),
+        ("security.yml", "security"),
         ("codeql.yml", "scanning"),
     ):
         job = None

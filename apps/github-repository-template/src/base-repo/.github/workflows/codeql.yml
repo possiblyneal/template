@@ -203,3 +203,31 @@ jobs:
         uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}
+
+  # A scheduled run has nobody watching it, so a failure there would otherwise
+  # be lost. This job is the only one that may write issues, and it does so
+  # only for a run the schedule started: scripts/scheduled-run-issue opens one
+  # issue on failure, comments on it while it stays red and closes it on green.
+  # A scan that stood down on a private repository skips `detect` and
+  # `analyze`, which counts as green. It is not a required check; on a pull
+  # request it is skipped.
+  scheduled-run-issue:
+    name: Scheduled run issue
+    needs: [scanning, detect, analyze]
+    if: ${{ always() && github.event_name == 'schedule' }}
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Open, update or close the scheduled-run issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCANNING_RESULT: ${{ needs.scanning.result }}
+          DETECT_RESULT: ${{ needs.detect.result }}
+          ANALYZE_RESULT: ${{ needs.analyze.result }}
+        run: scripts/scheduled-run-issue "$GITHUB_WORKFLOW" "$SCANNING_RESULT" "$DETECT_RESULT" "$ANALYZE_RESULT"

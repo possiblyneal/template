@@ -515,10 +515,12 @@ def manifest(arguments: argparse.Namespace) -> dict[str, object]:
 
 
 # The `main` ruleset every generated repository starts with. Its required
-# contexts are the job `name:` of each job in the payload's ci.yml and
-# security.yml and of codeql.yml's `scanning`, which test_generate.py holds it
-# to: a check run reports the job's `name:`, not its id, so a context spelled
-# any other way stays pending and leaves the default branch never mergeable.
+# contexts are the job `name:` of each job in the payload's ci.yml, of
+# security.yml's `security` and of codeql.yml's `scanning`, which
+# test_generate.py holds it to: a check run reports the job's `name:`, not its
+# id, so a context spelled any other way stays pending and leaves the default
+# branch never mergeable. The `scheduled-run-issue` job of security.yml and
+# codeql.yml runs on `schedule` alone, so it is not required either.
 # An analyze leg is one context per language and release.yml never runs on a
 # pull request, so neither is required.
 # The writes a plan or visibility can withhold. The host refuses them with 403

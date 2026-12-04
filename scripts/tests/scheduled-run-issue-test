@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Tests scripts/scheduled-run-issue through its command line, the way a
+# workflow's closing job calls it, against a stubbed gh that answers the issue
+# listing from a file and logs every call. Covers a failed scheduled run with
+# and without an open issue, a green one with and without, a run no schedule
+# started, a cancelled run, a title that only resembles the fixed one, a
+# workflow name carrying spaces and quotes, and a gh that fails. Also holds the
+# two scanning workflows to one job that may write issues, the one calling this
+# script for scheduled runs only.
+set -uo pipefail
+
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=libs/harness.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/libs/harness.sh"
+
+# gh as the script uses it. `issue list` prints $GH_STATE/issues.json; every
+# call is logged to $GH_STATE/calls, one argument per line under a `--` line,
+# so an argument holding spaces or newlines is read back whole.
+fixture() {
+  scratch_repo
+  current="$1"
+  mkdir "$work/gh"
+  echo '[]' > "$work/gh/issues.json"
+  stub gh <<'STUB'
+#!/usr/bin/env bash
+{ echo "--"; printf '%s\n' "$@"; } >> "$GH_STATE/calls"
+[[ -e "$GH_STATE/broken" ]] && exit 1
+if [[ "$1 $2" == "issue list" ]]; then
+  cat "$GH_STATE/issues.json"
+fi
+exit 0
+STUB
+}
+
+# open_issues <json array>: what the stubbed listing answers.
+open_issues() {
+  echo "$1" > "$work/gh/issues.json"
+}
+
+# run <event> <workflow> <results...>
+run() {
+  local event="$1"
+  shift
+  (cd "$work" && GH_STATE="$work/gh" GITHUB_EVENT_NAME="$event" GITHUB_REPOSITORY=o/r \
+    GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=77 scripts/scheduled-run-issue "$@" 2>&1)
+}
+
+# Whether gh was called with these leading arguments.
+called() {
+  [[ -e "$work/gh/calls" ]] && grep -qzP -- "--\n$(printf '%s\\n' "$@")" "$work/gh/calls"
+}
+
+assert_called() {
+  if called "$@"; then pass; else fail "gh was not called with: $* -- calls: $(tr '\n' ' ' < "$work/gh/calls" 2>/dev/null)"; fi
+}
+
+assert_not_called() {
+  if called "$@"; then fail "gh was called with: $*"; else pass; fi
+}
+
+assert_calls_hold() {
+  if grep -qF -- "$1" "$work/gh/calls" 2>/dev/null; then pass; else fail "no gh call holds '$1': $(tr '\n' ' ' < "$work/gh/calls" 2>/dev/null)"; fi
+}
+
+assert_status() {
+  if [[ "$status" == "$1" ]]; then pass; else fail "exit status: wanted $1, got $status: $out"; fi
+}
+
+echo "scheduled-run-issue-test"
+
+fixture "a failed scheduled run with no open issue opens one"
+out="$(run schedule Security failure)"
+status=$?
+assert_status 0
+assert_called issue create
+assert_calls_hold "Scheduled Security run failed"
+assert_calls_hold "needs-triage"
+assert_calls_hold "https://github.com/o/r/actions/runs/77"
+assert_not_called issue comment
+
+fixture "a failed scheduled run with an open issue comments and opens nothing"
+open_issues '[{"number": 12, "title": "Scheduled Security run failed"}]'
+out="$(run schedule Security success failure)"
+status=$?
+assert_status 0
+assert_called issue comment 12
+assert_calls_hold "https://github.com/o/r/actions/runs/77"
+assert_not_called issue create
+
+fixture "a green scheduled run closes the open issue"
+open_issues '[{"number": 12, "title": "Scheduled Security run failed"}]'
+out="$(run schedule Security success skipped)"
+status=$?
+assert_status 0
+assert_called issue close 12
+assert_not_called issue create
+assert_not_called issue comment
+
+fixture "a green scheduled run with no open issue changes nothing"
+out="$(run schedule Security success)"
+status=$?
+assert_status 0
+assert_not_called issue create
+assert_not_called issue close
+
+fixture "a run no schedule started does nothing"
+open_issues '[{"number": 12, "title": "Scheduled Security run failed"}]'
+out="$(run push Security failure)"
+status=$?
+assert_status 0
+if [[ -e "$work/gh/calls" ]]; then fail "gh was called: $(tr '\n' ' ' < "$work/gh/calls")"; else pass; fi
+
+fixture "a cancelled scheduled run neither opens nor closes"
+open_issues '[{"number": 12, "title": "Scheduled Security run failed"}]'
+out="$(run schedule Security cancelled)"
+status=$?
+assert_status 0
+assert_not_called issue create
+assert_not_called issue comment
+assert_not_called issue close
+
+fixture "an issue whose title only resembles the fixed one is not this workflow's"
+open_issues '[{"number": 9, "title": "Scheduled Security run failed again and again"}, {"number": 10, "title": "Scheduled CodeQL run failed"}]'
+out="$(run schedule Security failure)"
+assert_called issue create
+assert_not_called issue comment
+
+fixture "a workflow name with spaces and quotes is carried whole"
+out="$(run schedule 'Code "QL" scan' failure)"
+status=$?
+assert_status 0
+assert_calls_hold 'Scheduled Code "QL" scan run failed'
+
+fixture "a gh that fails is a failed step"
+touch "$work/gh/broken"
+out="$(run schedule Security failure)"
+status=$?
+if (( status != 0 )); then pass; else fail "exit 0 from a failing gh: $out"; fi
+
+fixture "a call with no result is a usage error"
+out="$(run schedule Security)"
+status=$?
+assert_status 2
+
+for workflow in security codeql; do
+  fixture "$workflow.yml lets one job write issues, for scheduled runs only"
+  file="$harness_root/.github/workflows/$workflow.yml"
+  if [[ ! -f "$file" ]]; then
+    not_applicable "no $workflow.yml in this repository"
+    continue
+  fi
+  if [[ "$(grep -c 'issues: write' "$file")" == 1 ]]; then pass; else fail "$workflow.yml grants issues: write $(grep -c 'issues: write' "$file") times"; fi
+  job="$(sed -n '/^  scheduled-run-issue:$/,$p' "$file")"
+  # shellcheck disable=SC2016 # the workflow's own text, matched as written
+  for needle in 'issues: write' "github.event_name == 'schedule'" 'scripts/scheduled-run-issue "$GITHUB_WORKFLOW"'; do
+    if grep -qF -- "$needle" <<<"$job"; then pass; else fail "the scheduled-run-issue job of $workflow.yml lacks: $needle"; fi
+  done
+done
+
+report
