@@ -5,7 +5,7 @@
 # and without an open issue, a green one with and without, a run no schedule
 # started, a cancelled run, a title that only resembles the fixed one, a
 # workflow name carrying spaces and quotes, and a gh that fails. Also holds the
-# two scanning workflows to one job that may write issues, the one calling this
+# three scheduled workflows to one job that may write issues, the one calling this
 # script for scheduled runs only.
 set -uo pipefail
 
@@ -142,7 +142,7 @@ out="$(run schedule Security)"
 status=$?
 assert_status 2
 
-for workflow in security codeql; do
+for workflow in security codeql scorecard; do
   fixture "$workflow.yml lets one job write issues, for scheduled runs only"
   file="$harness_root/.github/workflows/$workflow.yml"
   if [[ ! -f "$file" ]]; then
@@ -156,5 +156,30 @@ for workflow in security codeql; do
     if grep -qF -- "$needle" <<<"$job"; then pass; else fail "the scheduled-run-issue job of $workflow.yml lacks: $needle"; fi
   done
 done
+
+# Scorecard is the third workflow with a schedule. It scans only where GitHub
+# offers the action, which is a public repository, sends its results to code
+# scanning and nowhere else, and reads visibility from the API because a
+# scheduled run's event carries no repository.
+fixture "scorecard.yml scans only a public repository and publishes nothing"
+file="$harness_root/.github/workflows/scorecard.yml"
+if [[ ! -f "$file" ]]; then
+  not_applicable "no scorecard.yml in this repository"
+else
+  job="$(sed -n '/^  analysis:$/,/^  scheduled-run-issue:$/p' "$file")"
+  # shellcheck disable=SC2016 # the workflow's own text, matched as written
+  for needle in "if: needs.visibility.outputs.public == 'true'" 'publish_results: false' \
+    'uses: github/codeql-action/upload-sarif@' 'security-events: write' 'uses: ossf/scorecard-action@'; do
+    if grep -qF -- "$needle" <<<"$job"; then pass; else fail "the analysis job of scorecard.yml lacks: $needle"; fi
+  done
+  if grep -qF 'id-token' "$file"; then fail "scorecard.yml asks for the token only publishing needs"; else pass; fi
+  # shellcheck disable=SC2016 # the workflow's own text, matched as written
+  if grep -qF 'gh api "repos/${GITHUB_REPOSITORY}" --jq .visibility' "$file"; then pass; else fail "scorecard.yml does not read visibility from the API"; fi
+  if grep -qE '^  schedule:$' "$file" && grep -qE '^  push:$' "$file" && ! grep -qE '^  pull_request' "$file"; then
+    pass
+  else
+    fail "scorecard.yml does not run on schedule and push alone"
+  fi
+fi
 
 report

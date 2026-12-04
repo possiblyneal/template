@@ -522,6 +522,7 @@ def manifest(arguments: argparse.Namespace) -> dict[str, object]:
 # id, so a context spelled any other way stays pending and leaves the default
 # branch never mergeable. The `scheduled-run-issue` job of security.yml and
 # codeql.yml runs on `schedule` alone, so it is not required either.
+# scorecard.yml never runs on a pull request, so none of its jobs is required.
 # An analyze leg is one context per language and release.yml never runs on a
 # pull request, so neither is required.
 # The writes a plan or visibility can withhold. The host refuses them with 403
