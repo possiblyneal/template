@@ -8,7 +8,8 @@ set -uo pipefail
 # every judgment is asserted on the result line it prints, since the layout is
 # a contract and this is the suite that holds it to one. Covered: every
 # preflight absence, every judgment in each of its answers, and the two
-# orderings. Skips without jq.
+# orderings. An endpoint that answers with a status and no body, as the
+# Dependabot alerts check does, is an empty file. Skips without jq.
 #
 # Not `set -e`: a failing assertion is recorded and the remaining cases still
 # run, so one break does not hide the rest.
@@ -87,7 +88,8 @@ free_plan() {
 }
 
 # repository <admin> [json fields...]: the repos/o/r view, every merge setting
-# at the value the template wants, plus whatever a case overrides.
+# at the value the template wants, plus whatever a case overrides, with
+# Dependabot alerts and security updates on.
 repository() {
   local admin="$1" extra=""
   shift
@@ -95,8 +97,17 @@ repository() {
   endpoint repos/o/r <<EOF_JSON
 {"default_branch": "main", "permissions": {"admin": $admin},
  "allow_merge_commit": true, "allow_squash_merge": false,
- "allow_rebase_merge": false, "delete_branch_on_merge": true$extra}
+ "allow_rebase_merge": false, "delete_branch_on_merge": true,
+ "allow_auto_merge": false$extra}
 EOF_JSON
+  endpoint repos/o/r/vulnerability-alerts < /dev/null
+  endpoint repos/o/r/automated-security-fixes <<<'{"enabled": true, "paused": false}'
+}
+
+# no_answer <path>: the endpoint answers GitHub's 404, which is how the two
+# Dependabot checks say a setting is off.
+no_answer() {
+  rm -f "$(api_fixture "$1")"
 }
 
 check() {
@@ -344,6 +355,112 @@ current="head branch deletion off is required"
 assert_line '^delete-branches +FAIL +delete_branch_on_merge is false on o/r; turn it on in Settings'
 current="head branch deletion off fails the run"
 if (( status != 0 )); then pass; else fail "exit 0 with head branch deletion off: $out"; fi
+
+# Auto-merge, which nothing in the template uses: a scheduled run merges by
+# itself, on a gate it ran.
+fixture "auto-merge off passes"
+remote
+repository true
+free_plan
+out="$(check)"
+status=$?
+assert_line '^auto-merge +pass +allow_auto_merge is false on o/r'
+current="hosted settings all at their wanted values exit 0"
+if (( status == 0 )); then pass; else fail "exit $status: $out"; fi
+
+fixture "auto-merge on fails with its remediation"
+remote
+repository true '"allow_auto_merge": true'
+free_plan
+out="$(check)"
+status=$?
+assert_line '^auto-merge +FAIL +allow_auto_merge is true on o/r; turn it off with: gh api -X PATCH repos/o/r -F allow_auto_merge=false'
+current="auto-merge on fails the run"
+if (( status != 0 )); then pass; else fail "exit 0 with auto-merge on: $out"; fi
+
+# Dependabot alerts and security updates: on, off, refused, and not offered.
+fixture "Dependabot alerts and security updates on pass"
+remote
+repository true
+out="$(check)"
+assert_line '^dependabot-alerts +pass +enabled on o/r'
+assert_line '^security-updates +pass +enabled on o/r'
+
+fixture "Dependabot alerts off fail with their remediation"
+remote
+repository true
+free_plan
+no_answer repos/o/r/vulnerability-alerts
+out="$(check)"
+status=$?
+assert_line '^dependabot-alerts +FAIL +disabled on o/r; turn them on with: gh api -X PUT repos/o/r/vulnerability-alerts'
+current="Dependabot alerts off fail the run"
+if (( status != 0 )); then pass; else fail "exit 0 with Dependabot alerts off: $out"; fi
+
+fixture "Dependabot security updates off fail with their remediation"
+remote
+repository true
+free_plan
+no_answer repos/o/r/automated-security-fixes
+out="$(check)"
+status=$?
+assert_line '^security-updates +FAIL +disabled on o/r; turn them on with: gh api -X PUT repos/o/r/automated-security-fixes'
+current="Dependabot security updates off fail the run"
+if (( status != 0 )); then pass; else fail "exit 0 with security updates off: $out"; fi
+
+fixture "Dependabot security updates answered as not enabled fail"
+remote
+repository true
+endpoint repos/o/r/automated-security-fixes <<<'{"enabled": false, "paused": false}'
+out="$(check)"
+assert_line '^security-updates +FAIL +disabled on o/r; turn them on with'
+
+fixture "paused Dependabot security updates fail with where to resume them"
+remote
+repository true
+endpoint repos/o/r/automated-security-fixes <<<'{"enabled": true, "paused": true}'
+out="$(check)"
+assert_line '^security-updates +FAIL +paused on o/r; resume them in Settings, under Advanced Security'
+
+fixture "Dependabot settings GitHub refuses for another reason are unavailable"
+remote
+repository true
+free_plan
+no_answer repos/o/r/vulnerability-alerts
+endpoint_error repos/o/r/vulnerability-alerts 403 "API rate limit exceeded"
+no_answer repos/o/r/automated-security-fixes
+endpoint_error repos/o/r/automated-security-fixes 500 "Server Error"
+out="$(check)"
+status=$?
+assert_line '^dependabot-alerts +unavailable +Dependabot alerts on o/r cannot be read: API rate limit exceeded \(HTTP 403\)'
+assert_line '^security-updates +unavailable +Dependabot security updates on o/r cannot be read: Server Error \(HTTP 500\)'
+current="unreadable Dependabot settings fail the run"
+if (( status != 0 )); then pass; else fail "exit 0 over unreadable Dependabot settings: $out"; fi
+
+fixture "Dependabot settings the plan does not offer are optional"
+remote
+repository true
+free_plan
+no_answer repos/o/r/vulnerability-alerts
+not_offered repos/o/r/vulnerability-alerts
+no_answer repos/o/r/automated-security-fixes
+not_offered repos/o/r/automated-security-fixes
+out="$(check)"
+status=$?
+assert_line "^dependabot-alerts +not-applicable +not offered for o/r's plan and visibility"
+assert_line "^security-updates +not-applicable +not offered for o/r's plan and visibility"
+current="Dependabot settings not offered do not fail the run"
+if (( status == 0 )); then pass; else fail "exit $status: $out"; fi
+
+fixture "a non-admin's Dependabot settings and auto-merge are not judged"
+remote
+repository false
+out="$(check)"
+if grep -qE '^(dependabot-alerts|security-updates|auto-merge)' <<<"$out"; then
+  fail "a setting was judged from a token that cannot read it: $out"
+else
+  pass
+fi
 
 # Push protection: enabled, disabled, and not offered are three answers.
 fixture "push protection enabled passes"

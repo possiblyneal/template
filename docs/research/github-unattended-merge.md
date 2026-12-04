@@ -15,9 +15,32 @@ those were generated from this template was not counted.
   request. It is switched off again when someone without write permission pushes to the head branch.
   ([Automatically merging a pull request](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/automatically-merging-a-pull-request))
 - `possiblyneal/template` has `allow_auto_merge: false` today (`gh api repos/possiblyneal/template`).
-  `scripts/repo-settings` does not read that field.
+  `scripts/repo-settings check` reads that field as its `auto-merge` row (since issue #380).
 - Whether a private repository on the free plan can allow auto-merge is **unverified**: neither page
   read states plan availability.
+
+## The API fields behind three hosted settings
+
+Probed 2026-12-04 with an admin token, for [issue #380](https://github.com/possiblyneal/template/issues/380).
+The documented statuses are from
+[REST API endpoints for repositories](https://docs.github.com/en/rest/repos/repos?apiVersion=2022-11-28).
+
+- **Auto-merge.** `allow_auto_merge` in `GET /repos/{owner}/{repo}`, a boolean documented with default
+  `false`. It read `false` on `possiblyneal/template` (public) and on the three private repositories
+  probed (`switchboard`, `nanokvm-boot-lab`, `devex`).
+- **Dependabot alerts.** `GET /repos/{owner}/{repo}/vulnerability-alerts`, documented as 204 "if
+  repository is enabled with vulnerability alerts" and 404 if not, needing admin read access. It
+  answered `204 No Content` with no body on all four repositories. `PUT` on the same path enables them.
+- **Dependabot security updates.** `GET /repos/{owner}/{repo}/automated-security-fixes`, documented as
+  200 with `enabled` and `paused` booleans and 404 "if Dependabot is not enabled for the repository",
+  needing admin read access. It answered `{"enabled":true,"paused":false}` on all four. `PUT` on the
+  same path enables them.
+- `security_and_analysis.dependabot_security_updates.status` in the repository view read `enabled`
+  on the public repository and the whole `security_and_analysis` object read `null` on the three
+  private ones, whose endpoint above still answered enabled. The view is therefore not a source for
+  this setting.
+- A 404 from either endpoint was not observed: no repository probed has the setting off. What either
+  endpoint answers on a plan that does not offer the setting is **unverified**.
 
 ## Dependabot pull requests in a workflow
 
