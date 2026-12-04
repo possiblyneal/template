@@ -29,6 +29,16 @@ fixture() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" > "${GH_TRACE:?}"
 STUB
+  # Stands in for the scanner: writes the file --output names and logs its
+  # arguments beside the gh trace, so a case can read what it was asked for.
+  stub trivy <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "${GH_TRACE:?}.trivy"
+while (( $# > 0 )); do
+  if [[ "$1" == --output ]]; then printf '{"spdxVersion": "SPDX-2.3"}\n' > "$2"; fi
+  shift
+done
+STUB
 }
 
 release() {
@@ -187,6 +197,169 @@ elif [[ -e "$work/gh-called" ]]; then
   fail "gh was called with a binary from an earlier build: $(cat "$work/gh-called")"
 else
   pass
+fi
+
+# What a release says about its own files: a checksum for each and an SBOM of
+# the tree they were built from, attached beside them. Only a unit that ships a
+# file has anything to describe.
+fixture "a release of an executable unit carries an SBOM and checksums"
+declare_unit tool none executable linux-amd64
+mkdir -p "$work/apps/tool/dist"
+printf 'binary\n' > "$work/apps/tool/dist/tool-linux-amd64"
+printf 'other binary\n' > "$work/apps/tool/dist/tool macos"
+out="$(release)"
+status=$?
+sums="$work/tmp/release/SHA256SUMS"
+sbom="$work/tmp/release/sbom.spdx.json"
+if (( status != 0 )); then
+  fail "the release failed (exit $status): $out"
+elif ! grep -qF 'tmp/release/SHA256SUMS' "$work/gh-called" || ! grep -qF 'tmp/release/sbom.spdx.json' "$work/gh-called"; then
+  fail "the SBOM and checksums were not attached: $(cat "$work/gh-called")"
+elif ! grep -qE '^sbom +pass ' <<< "$out" || ! grep -qE '^checksums +pass ' <<< "$out"; then
+  fail "the release did not report both: $out"
+elif ! grep -qF -- '--format spdx-json' "$work/gh-called.trivy"; then
+  fail "trivy was not asked for an SPDX SBOM: $(cat "$work/gh-called.trivy")"
+elif [[ ! -s "$sbom" ]]; then
+  fail "no SBOM was written"
+elif [[ "$(LC_ALL=C sort "$sums")" != "$(cd "$work/apps/tool/dist" && sha256sum 'tool macos' tool-linux-amd64 | LC_ALL=C sort)" ]]; then
+  # sha256sum is the independent reading: the file has to verify with the tool
+  # a consumer would use, names and all.
+  fail "the checksums read: $(cat "$sums")"
+else
+  pass
+fi
+if (cd "$work/apps/tool/dist" && sha256sum --check --quiet "$sums") > /dev/null 2>&1; then pass; else fail "the checksums file does not verify the files"; fi
+
+fixture "a release with no file to ship reports the SBOM and checksums not-applicable"
+declare_unit lib
+declare_unit svc none quadlet
+quadlet_pair svc
+out="$(release)"
+status=$?
+if (( status != 0 )); then
+  fail "the release failed (exit $status): $out"
+elif ! grep -qE '^sbom +not-applicable ' <<< "$out" || ! grep -qE '^checksums +not-applicable ' <<< "$out"; then
+  fail "the release did not report both not-applicable: $out"
+elif [[ -e "$work/gh-called.trivy" ]]; then
+  fail "trivy ran with nothing to describe: $(cat "$work/gh-called.trivy")"
+elif grep -qF 'tmp/release' "$work/gh-called"; then
+  fail "a proof file was attached with nothing to describe: $(cat "$work/gh-called")"
+else
+  pass
+fi
+
+fixture "files left by an earlier release are not attached"
+declare_unit lib
+mkdir -p "$work/tmp/release"
+printf 'stale\n' > "$work/tmp/release/SHA256SUMS"
+out="$(release)"
+status=$?
+if (( status == 0 )) && [[ ! -e "$work/tmp/release/SHA256SUMS" ]]; then pass; else fail "an earlier release's checksums survived (exit $status): $out"; fi
+
+fixture "a scanner that fails aborts before the tag is cut"
+declare_unit tool none executable linux-amd64
+mkdir -p "$work/apps/tool/dist"
+printf 'binary\n' > "$work/apps/tool/dist/tool-linux-amd64"
+stub trivy <<'STUB'
+#!/usr/bin/env bash
+echo "trivy: database unreachable" >&2
+exit 1
+STUB
+out="$(release)"
+status=$?
+if (( status == 0 )); then
+  fail "a release survived a failed SBOM: $out"
+elif [[ -e "$work/gh-called" ]]; then
+  fail "gh was called despite a failed SBOM: $(cat "$work/gh-called")"
+elif grep -qE '^sbom +FAIL ' <<< "$out"; then
+  pass
+else
+  fail "the release stopped without an sbom row: $out"
+fi
+
+fixture "a scanner that writes nothing aborts before the tag is cut"
+declare_unit tool none executable linux-amd64
+mkdir -p "$work/apps/tool/dist"
+printf 'binary\n' > "$work/apps/tool/dist/tool-linux-amd64"
+stub trivy <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+out="$(release)"
+status=$?
+if (( status != 0 )) && [[ ! -e "$work/gh-called" ]] && grep -qE '^sbom +FAIL ' <<< "$out"; then pass; else fail "an empty SBOM did not stop the release (exit $status): $out"; fi
+
+fixture "a host without the scanner aborts before the tag is cut"
+declare_unit tool none executable linux-amd64
+mkdir -p "$work/apps/tool/dist"
+printf 'binary\n' > "$work/apps/tool/dist/tool-linux-amd64"
+rm "$work/bin/trivy"
+if command -v trivy > /dev/null 2>&1; then
+  skip "trivy is installed on this host, so its absence cannot be shown"
+else
+  out="$(release)"
+  status=$?
+  if (( status != 0 )) && [[ ! -e "$work/gh-called" ]] && grep -qE '^sbom +unavailable ' <<< "$out"; then pass; else fail "a missing scanner did not stop the release (exit $status): $out"; fi
+fi
+
+# Attestation happens in the workflow, after the release exists and only where
+# GitHub offers it. The notes say so when it will not, which is every release
+# cut by hand and every one from a repository the workflow does not attest in.
+fixture "the notes of a release that is not attested say so"
+declare_unit tool none executable linux-amd64
+mkdir -p "$work/apps/tool/dist"
+printf 'binary\n' > "$work/apps/tool/dist/tool-linux-amd64"
+out="$(release)"
+status=$?
+if (( status == 0 )) && grep -qF 'carry no build attestation' "$work/gh-called" && grep -qF -- '--generate-notes' "$work/gh-called"; then
+  pass
+else
+  fail "the notes do not say the files are unattested (exit $status): $(cat "$work/gh-called" 2>/dev/null) $out"
+fi
+
+fixture "the changelog's notes of a release that is not attested say so too"
+declare_unit tool none executable linux-amd64
+mkdir -p "$work/apps/tool/dist"
+printf 'binary\n' > "$work/apps/tool/dist/tool-linux-amd64"
+printf '# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-01-02\n\n### Fixed\n\n- A thing.\n' > "$work/CHANGELOG.md"
+out="$(release)"
+status=$?
+if (( status == 0 )) && grep -qF 'A thing.' "$work/gh-called" && grep -qF 'carry no build attestation' "$work/gh-called"; then
+  pass
+else
+  fail "the changelog notes do not say the files are unattested (exit $status): $(cat "$work/gh-called" 2>/dev/null) $out"
+fi
+
+fixture "the notes of a release the workflow attests say nothing of it"
+declare_unit tool none executable linux-amd64
+mkdir -p "$work/apps/tool/dist"
+printf 'binary\n' > "$work/apps/tool/dist/tool-linux-amd64"
+out="$(RELEASE_ATTESTED=true release)"
+status=$?
+if (( status == 0 )) && ! grep -qF 'attestation' "$work/gh-called"; then pass; else fail "an attested release's notes mention attestation (exit $status): $(cat "$work/gh-called" 2>/dev/null) $out"; fi
+
+fixture "the notes of a release with no file say nothing of attestation"
+declare_unit lib
+out="$(release)"
+status=$?
+if (( status == 0 )) && ! grep -qF 'attestation' "$work/gh-called"; then pass; else fail "a release with no file mentions attestation (exit $status): $(cat "$work/gh-called" 2>/dev/null) $out"; fi
+
+# The workflow is where attestation runs, so its guard and its permissions are
+# read from the file: the steps run only in a public repository, on the
+# checksums the release wrote, and the job holds what the action needs.
+current="release.yml attests only in a public repository"
+workflow="$repo_root/.github/workflows/release.yml"
+attest_steps="$(grep -c 'uses: actions/attest@' "$workflow")"
+guarded="$(grep -c "if: steps.proof.outputs.attest == 'true'" "$workflow")"
+if [[ "$attest_steps" == 2 && "$guarded" == 2 ]]; then pass; else fail "$attest_steps attest steps, $guarded guarded"; fi
+if grep -qF "RELEASE_ATTESTED: \${{ !github.event.repository.private }}" "$workflow"; then pass; else fail "the release is not told whether it will be attested"; fi
+for permission in id-token attestations artifact-metadata; do
+  if grep -qE "^      $permission: write$" "$workflow"; then pass; else fail "the release job lacks $permission: write"; fi
+done
+if grep -qF 'subject-checksums: tmp/release/SHA256SUMS' "$workflow" && grep -qF 'sbom-path: tmp/release/sbom.spdx.json' "$workflow"; then
+  pass
+else
+  fail "the attest steps do not read the files the release wrote"
 fi
 
 # scripts/release prepare, the step before the tag: whether a release is due,

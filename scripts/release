@@ -20,6 +20,9 @@ cd "$repo_root"
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=libs/unit.sh
 source "$repo_root/scripts/libs/unit.sh"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=libs/result.sh
+source "$repo_root/scripts/libs/result.sh"
 
 prepare() {
   if (( $# != 0 )); then
@@ -225,13 +228,54 @@ for unit in ${units[@]+"${units[@]}"}; do
   artifacts+=(${produced[@]+"${produced[@]}"})
 done
 
+# What the release says about its own files: a SHA-256 for each, named as a
+# consumer downloads it, and an SPDX SBOM of the tree they were built from.
+# Both are written before the tag is cut and attached beside the files, so a
+# release that promised a file never publishes without them. tmp/release/ is
+# emptied first: what is attached is what this run wrote. release.yml reads
+# the same two paths to attest, where GitHub offers that.
+proof_dir="tmp/release"
+rm -rf "$proof_dir"
+
 if (( ${#artifacts[@]} > 0 )); then
   echo "Artifacts: ${artifacts[*]}"
+  mkdir -p "$proof_dir"
+
+  for artifact in "${artifacts[@]}"; do
+    (cd "$(dirname "$artifact")" && sha256sum -- "$(basename "$artifact")")
+  done > "$proof_dir/SHA256SUMS"
+  result checksums pass "${#artifacts[@]} file(s) in $proof_dir/SHA256SUMS"
+
+  sbom="$proof_dir/sbom.spdx.json"
+  if ! command -v trivy > /dev/null 2>&1; then
+    result sbom unavailable "trivy is not on PATH, so this release would ship files with no SBOM"
+    exit 1
+  elif ! trivy fs --quiet --format spdx-json --output "$sbom" . || [[ ! -s "$sbom" ]]; then
+    result sbom FAIL "trivy wrote no SBOM to $sbom"
+    exit 1
+  fi
+  result sbom pass "$sbom"
+
+  # Attestation is release.yml's, after the release exists and only in a public
+  # repository, and it tells this script so. Every other release, one cut by
+  # hand included, says in its notes that its files are unattested.
+  if [[ "${RELEASE_ATTESTED:-}" != true ]]; then
+    unattested="The files attached to this release carry no build attestation. Check a download against SHA256SUMS."
+    if [[ -f CHANGELOG.md ]]; then
+      notes_args=(--notes "$notes"$'\n\n'"$unattested")
+    else
+      notes_args=(--notes "$unattested" --generate-notes)
+    fi
+  fi
+
+  artifacts+=("$proof_dir/SHA256SUMS" "$sbom")
 else
   # A repository where nothing ships an artifact still cuts a release: the tag
   # and the notes are the release, and an empty asset list is an outcome rather
-  # than a half-finished job.
+  # than a half-finished job. With no file there is nothing to describe.
   echo "Artifacts: none, since no unit here ships one."
+  result checksums not-applicable "no unit here ships a file"
+  result sbom not-applicable "no unit here ships a file"
 fi
 
 gh release create "$tag" --title "$tag" "${notes_args[@]}" "${artifacts[@]}"
