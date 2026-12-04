@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+# Tests scripts/repo-settings-issue through its command line, the way the
+# repo-settings schedule's precheck calls it. scripts/repo-settings is replaced
+# in the scratch repository by a stand-in that prints a Result table from a
+# file, since the table is the interface the command reads, and gh by a stub
+# that answers the issue listing from a file and logs every call. Covers drift
+# with and without an open issue, a clean check with and without, a check that
+# could not read a setting, a title that only resembles the fixed one, a
+# detail carrying quotes and backticks, an empty table, and a gh that fails.
+# Also holds schedules.json to calling this command.
+set -uo pipefail
+
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=libs/harness.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/libs/harness.sh"
+
+title="Hosted settings have drifted"
+
+# The scratch repository, with the settings check answering a clean table and
+# gh an empty issue listing until a case says otherwise. Every gh call is
+# logged to $GH_STATE/calls, one argument per line under a `--` line, so an
+# argument holding spaces or newlines is read back whole.
+fixture() {
+  scratch_repo
+  current="$1"
+  mkdir "$work/gh"
+  echo '[]' > "$work/gh/issues.json"
+  check_prints 0 <<'TABLE'
+auto-merge         pass             allow_auto_merge is false on o/r
+rulesets           pass             an active branch ruleset on o/r
+TABLE
+  cat > "$work/scripts/repo-settings" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == check ]] || { echo "stand-in repo-settings called with: $*" >&2; exit 2; }
+cat "$GH_STATE/table"
+exit "$(cat "$GH_STATE/table-status")"
+STUB
+  chmod +x "$work/scripts/repo-settings"
+  stub gh <<'STUB'
+#!/usr/bin/env bash
+{ echo "--"; printf '%s\n' "$@"; } >> "$GH_STATE/calls"
+[[ -e "$GH_STATE/broken" ]] && exit 1
+if [[ "$1 $2" == "issue list" ]]; then
+  cat "$GH_STATE/issues.json"
+fi
+exit 0
+STUB
+}
+
+# check_prints <exit status>: the table on stdin is what the check prints.
+check_prints() {
+  cat > "$work/gh/table"
+  echo "$1" > "$work/gh/table-status"
+}
+
+open_issues() {
+  echo "$1" > "$work/gh/issues.json"
+}
+
+run() {
+  (cd "$work" && GH_STATE="$work/gh" scripts/repo-settings-issue "$@" 2>&1)
+}
+
+called() {
+  [[ -e "$work/gh/calls" ]] && grep -qzP -- "--\n$(printf '%s\\n' "$@")" "$work/gh/calls"
+}
+
+assert_called() {
+  if called "$@"; then pass; else fail "gh was not called with: $* -- calls: $(tr '\n' ' ' < "$work/gh/calls" 2>/dev/null)"; fi
+}
+
+assert_not_called() {
+  if called "$@"; then fail "gh was called with: $*"; else pass; fi
+}
+
+assert_calls_hold() {
+  if grep -qF -- "$1" "$work/gh/calls" 2>/dev/null; then pass; else fail "no gh call holds '$1': $(tr '\n' ' ' < "$work/gh/calls" 2>/dev/null)"; fi
+}
+
+assert_calls_lack() {
+  if grep -qF -- "$1" "$work/gh/calls" 2>/dev/null; then fail "a gh call holds '$1'"; else pass; fi
+}
+
+assert_status() {
+  if [[ "$status" == "$1" ]]; then pass; else fail "exit status: wanted $1, got $status: $out"; fi
+}
+
+# Every gh call the command made was an issue call: nothing wrote a setting.
+assert_only_issue_calls() {
+  local others
+  others="$(grep -A1 -x -- '--' "$work/gh/calls" 2>/dev/null | grep -v -x -e '--' -e 'issue' || true)"
+  if [[ -z "$others" ]]; then pass; else fail "gh was called for more than issues: $others"; fi
+}
+
+drifted() {
+  check_prints 1 <<'TABLE'
+merge-commits      pass             allow_merge_commit is true on o/r
+auto-merge         FAIL             allow_auto_merge is true on o/r; turn it off with: gh api -X PATCH repos/o/r -F allow_auto_merge=false
+dependabot-alerts  FAIL             disabled on o/r; turn them on with: gh api -X PUT repos/o/r/vulnerability-alerts
+rulesets           pass             an active branch ruleset on o/r
+TABLE
+}
+
+echo "repo-settings-issue-test"
+
+fixture "drift with no open issue opens one"
+drifted
+out="$(run)"
+status=$?
+assert_status 0
+assert_called issue create
+assert_calls_hold "$title"
+assert_calls_hold "needs-triage"
+assert_calls_hold "allow_auto_merge is true on o/r; turn it off with: gh api -X PATCH repos/o/r -F allow_auto_merge=false"
+assert_calls_hold "disabled on o/r; turn them on with: gh api -X PUT repos/o/r/vulnerability-alerts"
+assert_calls_hold "scheduled run \`repo-settings\`"
+assert_calls_lack "allow_merge_commit"
+assert_not_called issue edit
+assert_only_issue_calls
+
+fixture "drift with an open issue rewrites it and opens nothing"
+drifted
+open_issues "[{\"number\": 31, \"title\": \"$title\"}]"
+out="$(run)"
+status=$?
+assert_status 0
+assert_called issue edit 31
+assert_calls_hold "disabled on o/r; turn them on with: gh api -X PUT repos/o/r/vulnerability-alerts"
+assert_not_called issue create
+assert_not_called issue close
+assert_only_issue_calls
+
+fixture "a clean check closes the open issue"
+open_issues "[{\"number\": 31, \"title\": \"$title\"}]"
+out="$(run)"
+status=$?
+assert_status 0
+assert_called issue close 31
+assert_not_called issue create
+assert_not_called issue edit
+assert_only_issue_calls
+
+fixture "a clean check with no open issue changes nothing"
+out="$(run)"
+status=$?
+assert_status 0
+assert_not_called issue create
+assert_not_called issue close
+assert_not_called issue edit
+
+fixture "a row that is not-applicable is not drift"
+check_prints 0 <<'TABLE'
+push-protection    not-applicable   not offered for o/r's plan and visibility
+rulesets           pass             an active branch ruleset on o/r
+TABLE
+open_issues "[{\"number\": 31, \"title\": \"$title\"}]"
+out="$(run)"
+status=$?
+assert_status 0
+assert_called issue close 31
+
+fixture "a setting that could not be read leaves the issue as it is and fails"
+check_prints 1 <<'TABLE'
+admin              unavailable      o/r's merge, branch, and security settings need admin to read
+TABLE
+open_issues "[{\"number\": 31, \"title\": \"$title\"}]"
+out="$(run)"
+status=$?
+assert_status 1
+assert_not_called issue close
+assert_not_called issue edit
+assert_not_called issue create
+
+fixture "drift beside an unread setting is recorded and the run still fails"
+check_prints 1 <<'TABLE'
+auto-merge         FAIL             allow_auto_merge is true on o/r; turn it off with: gh api -X PATCH repos/o/r -F allow_auto_merge=false
+security-updates   unavailable      Dependabot security updates on o/r cannot be read: 500
+TABLE
+out="$(run)"
+status=$?
+assert_status 1
+assert_called issue create
+assert_calls_hold "allow_auto_merge is true"
+assert_calls_hold "cannot be read: 500"
+
+fixture "a check that failed and printed no row changes nothing and fails"
+check_prints 1 < /dev/null
+open_issues "[{\"number\": 31, \"title\": \"$title\"}]"
+out="$(run)"
+status=$?
+assert_status 1
+assert_not_called issue close
+assert_not_called issue edit
+
+fixture "findings under a drifted row are carried into the issue"
+check_prints 1 <<'TABLE'
+codeowners         FAIL             2 violation(s)
+                     line 3: unknown owner @ghost
+                     line 9: "docs/*" matches no file, `really`
+rulesets           pass             an active branch ruleset on o/r
+TABLE
+out="$(run)"
+status=$?
+assert_status 0
+assert_called issue create
+assert_calls_hold "line 3: unknown owner @ghost"
+assert_calls_hold "line 9: \"docs/*\" matches no file, \`really\`"
+
+fixture "an issue whose title only resembles the fixed one is not this issue"
+drifted
+open_issues "[{\"number\": 8, \"title\": \"$title again\"}]"
+out="$(run)"
+status=$?
+assert_status 0
+assert_called issue create
+assert_not_called issue edit 8
+
+fixture "a gh that fails fails the command"
+drifted
+touch "$work/gh/broken"
+out="$(run)"
+status=$?
+if [[ "$status" != 0 ]]; then pass; else fail "exit status 0 with a failing gh: $out"; fi
+
+fixture "an argument is a usage error"
+out="$(run check)"
+status=$?
+assert_status 2
+assert_not_called issue list
+
+# The schedule that runs it: the precheck does the work on a scheduled run, so
+# the agent starts only when the command failed, and the prompt runs the same
+# command for a run started by hand, which skips the precheck.
+current="schedules.json calls the command"
+file="$harness_root/schedules.json"
+precheck="$(jq -r '.jobs[] | select(.name == "repo-settings") | .precheck' "$file")"
+prompt="$(jq -r '.jobs[] | select(.name == "repo-settings") | .prompt' "$file")"
+if [[ "$precheck" == "! scripts/repo-settings-issue" ]]; then pass; else fail "precheck is: $precheck"; fi
+if [[ "$prompt" == *"scripts/repo-settings-issue"* ]]; then pass; else fail "prompt does not run the command: $prompt"; fi
+if [[ "$prompt" == *"Change no hosted setting"* ]]; then pass; else fail "prompt does not forbid a settings write: $prompt"; fi
+
+report

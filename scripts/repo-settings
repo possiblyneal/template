@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Inspect the hosted GitHub settings the repository's files rely on but cannot
-# enforce: rulesets, push protection, merge methods, CODEOWNERS. Run explicitly,
+# enforce: rulesets, push protection, merge methods, auto-merge, Dependabot
+# alerts and security updates, CODEOWNERS. Run explicitly,
 # never from check or ci, since it needs the network and admin visibility.
 #
 # It reports and never changes. A ruleset write replaces the whole ruleset
@@ -48,6 +49,21 @@ fetch_one() {
   fi
 }
 
+# fetch_presence <key> <endpoint>, for an endpoint that answers yes with a
+# status and no body: the key holds true when gh succeeded, and the refusal is
+# recorded as fetch_one records it.
+fetch_presence() {
+  local key="$1" endpoint="$2" body="" status=0
+  body="$(gh api "$endpoint" 2>/dev/null)" || status=$?
+  if (( status == 0 )); then
+    settings="$(jq --arg k "$key" '. + {($k): true}' <<<"$settings")"
+  elif jq -e . <<<"$body" >/dev/null 2>&1; then
+    settings="$(jq --arg k "$key" --argjson v "$body" '.errors[$k] = {"status": (($v.status // "") | tostring), "message": (($v.message // "") | tostring)}' <<<"$settings")"
+  else
+    settings="$(jq --arg k "$key" '.errors[$k] = {"status": "", "message": "gh api printed no JSON"}' <<<"$settings")"
+  fi
+}
+
 # The branch every other endpoint is asked about is the one the repository
 # view names, so that view is read first and alone.
 fetch_settings() {
@@ -57,6 +73,8 @@ fetch_settings() {
   fetch_one branch_rules "repos/$repo/rules/branches/$branch"
   fetch_one protection "repos/$repo/branches/$branch/protection"
   fetch_one rulesets "repos/$repo/rulesets"
+  fetch_presence alerts "repos/$repo/vulnerability-alerts"
+  fetch_one security_updates "repos/$repo/automated-security-fixes"
 }
 
 setting() {
@@ -170,6 +188,52 @@ boolean_setting() {
   fi
 }
 
+# Auto-merge stays off. A scheduled run merges by itself, on a gate it ran; a
+# pull request armed to merge when its checks pass merges on whatever the
+# required checks cover, with nobody and no gate at the moment it lands.
+judge_auto_merge() {
+  local value
+  value="$(setting '.repo.allow_auto_merge')"
+  case "$value" in
+    false) result auto-merge pass "allow_auto_merge is false on $repo" ;;
+    true) result auto-merge FAIL "allow_auto_merge is true on $repo; turn it off with: gh api -X PATCH repos/$repo -F allow_auto_merge=false" ;;
+    *) result auto-merge unavailable "$repo's settings report no allow_auto_merge" ;;
+  esac
+}
+
+# Both Dependabot checks answer 404 for a setting that is off, and below the
+# admin gate a 404 cannot mean "no access to look". Alerts answer 204 with no
+# body when on; security updates answer a document, which also says whether
+# they are paused. The repository view's security_and_analysis is not read for
+# either: it is null on a private repository whose settings are on.
+judge_dependabot() {
+  if fetched alerts; then
+    result dependabot-alerts pass "enabled on $repo"
+  elif [[ "$(error_status alerts)" == 404 ]]; then
+    result dependabot-alerts FAIL "disabled on $repo; turn them on with: gh api -X PUT repos/$repo/vulnerability-alerts"
+  elif not_offered alerts; then
+    result dependabot-alerts not-applicable "not offered for $repo's plan and visibility"
+  else
+    result dependabot-alerts unavailable "Dependabot alerts on $repo cannot be read: $(error_of alerts)"
+  fi
+
+  if fetched security_updates; then
+    if [[ "$(setting '.security_updates.enabled')" != true ]]; then
+      result security-updates FAIL "disabled on $repo; turn them on with: gh api -X PUT repos/$repo/automated-security-fixes"
+    elif [[ "$(setting '.security_updates.paused')" == true ]]; then
+      result security-updates FAIL "paused on $repo; resume them in Settings, under Advanced Security"
+    else
+      result security-updates pass "enabled on $repo"
+    fi
+  elif [[ "$(error_status security_updates)" == 404 ]]; then
+    result security-updates FAIL "disabled on $repo; turn them on with: gh api -X PUT repos/$repo/automated-security-fixes"
+  elif not_offered security_updates; then
+    result security-updates not-applicable "not offered for $repo's plan and visibility"
+  else
+    result security-updates unavailable "Dependabot security updates on $repo cannot be read: $(error_of security_updates)"
+  fi
+}
+
 # security_and_analysis is absent for a plan that does not offer it, and the
 # status is "unavailable" for one that offers it only on another visibility.
 judge_push_protection() {
@@ -239,6 +303,8 @@ check_github_settings() {
   fi
 
   judge_merge_settings
+  judge_auto_merge
+  judge_dependabot
   judge_push_protection
   judge_rulesets
 }

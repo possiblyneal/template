@@ -1110,6 +1110,25 @@ def read_settings(destination: Path) -> tuple[list[str], list[str]]:
     return drift, unavailable
 
 
+def register_schedules(destination: Path) -> list[str]:
+    """Register the destination's declared schedules on this host, as report lines.
+
+    `scripts/schedules apply` writes the host's Orca automations, nothing
+    remote. A host without Orca, or a command that cannot run, is reported
+    and never stops the publish that called this.
+    """
+    script = destination / "scripts/schedules"
+    if not script.is_file():
+        return ["not-applicable (the destination has no scripts/schedules)"]
+    try:
+        applied = execute(destination, str(script), "apply")
+    except PreflightError as error:
+        return [f"unavailable ({one_line(str(error))})"]
+    return retrofit.schedule_rows(applied.stdout) or [
+        f"unavailable ({one_line(tail(applied.stderr + applied.stdout))})"
+    ]
+
+
 def one_line(text: str) -> str:
     return " ".join(text.split())
 
@@ -1260,6 +1279,8 @@ def publish(arguments: argparse.Namespace) -> dict[str, object]:
         except PreflightError as error:
             result = {"status": "failed", "detail": str(error)}
         entry: dict[str, object] = {"destination": str(destination), **result}
+        if result["status"] == "published":
+            entry["schedules"] = register_schedules(destination)
         record_json(destination, ".publish.json", entry)
         results.append(entry)
     return {"operation": "update-publish", "destinations": results}
@@ -1438,6 +1459,7 @@ def render_report(arguments: argparse.Namespace) -> dict[str, object]:
     drift: list[str] = []
     unavailable: list[str] = []
     cleanup: list[str] = []
+    schedules: list[str] = []
     checks_passed = identical = total = on_target = 0
     finished = True
     left = False
@@ -1474,6 +1496,14 @@ def render_report(arguments: argparse.Namespace) -> dict[str, object]:
             if published["status"] == "published"
             else f"- {slot(f'cleanup {name}')}"
         )
+        schedules += [
+            f"- {name}: {row}"
+            for row in (
+                published.get("schedules", [])
+                if published["status"] == "published"
+                else ["not reached (no pull request published)"]
+            )
+        ]
         identical += proof["identical"]
         total += proof["total"]
         paths = apply["applied_paths"]
@@ -1536,6 +1566,9 @@ def render_report(arguments: argparse.Namespace) -> dict[str, object]:
         *[f"- Drift: {row}" for row in drift],
         *[f"- Unavailable: {row}" for row in unavailable],
         *(["- Drift: none found"] if not drift and not unavailable else []),
+        "",
+        "### Schedules",
+        *schedules,
         "",
         "### Verification",
         f"- `scripts/check`: pass on {checks_passed}/{count} destinations",

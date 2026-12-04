@@ -133,7 +133,8 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
     still runs.
   - `publish` — pushes each destination's branch and opens its pull request with `<destination>.pr-body.md`, refusing one off a `repo-builder/` branch, with nothing ahead of the origin default
     branch, or whose body holds a `[[FILL:` slot. It is separate from `run` so the remote gate stays the parent's, and records each result as `<destination>.publish.json`; a destination whose record
-    already says `published` keeps it and is not pushed again.
+    already says `published` keeps it and is not pushed again. A published destination then has `scripts/schedules apply` run in it, a host write under no remote gate, and its rows kept in the
+    record as `schedules`; a host without Orca or a missing command is a row there and never fails the publish.
   - `verify` — reads each published pull request back, as step 9 of `references/update.md` describes. It waits on `gh pr checks`, and records `{destination, status, pull_request, base, head, files,
     template_commit, checks}` in `<destination>.verify.json`, with `not-published` for a destination whose `.publish.json` is missing or not `published`.
   - `report` — renders the Final report for several destinations from the six records beside each clone (`.apply.json`, `.proof.json`, `.check.txt`, `.settings.txt`, `.publish.json`, `.verify.json`;
@@ -141,7 +142,7 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
     `{operation, path, slots}`.
 
     Preserved/Merged/Conflicted aggregates the merged paths, `none` when there are none; a line the records cannot settle (status when a destination is unverified, has no checks, or has a failing
-    check conclusion, `left`, cleanup for an unpublished destination, pending action) is a `[[FILL: <name>]]` slot.
+    check conclusion, `left`, cleanup for an unpublished destination, pending action) is a `[[FILL: <name>]]` slot. Its Schedules section reads each publish record's `schedules`.
 
   Unlike the read-only `preflight.py`, this file writes; it imports preflight's helpers rather than copying them.
 

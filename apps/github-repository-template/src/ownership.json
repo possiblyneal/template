@@ -18,6 +18,7 @@
     {"path": ".worktreeinclude", "mode": "managed"},
     {"path": ".mcp.json", "mode": "managed"},
     {"path": "tmp/.gitkeep", "mode": "managed"},
+    {"path": "schedules.json", "mode": "managed"},
     {"path": ".env", "mode": "product"},
     {"path": "apps/**", "mode": "product"},
     {"path": "libs/**", "mode": "product"},

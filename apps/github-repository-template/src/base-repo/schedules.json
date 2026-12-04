@@ -1,0 +1,10 @@
+{
+  "jobs": [
+    {
+      "name": "repo-settings",
+      "trigger": "FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0",
+      "prompt": "This is the scheduled run `repo-settings`. Run `scripts/repo-settings-issue` and report what it printed and its exit status; if it failed, say why. Change no hosted setting.",
+      "precheck": "! scripts/repo-settings-issue"
+    }
+  ]
+}

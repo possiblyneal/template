@@ -1,9 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Cut a GitHub release for a v1.2.3 tag, from release.yml or by hand. The only
-# script here that writes to GitHub: it runs scripts/ci, packages every unit,
-# and only then creates the tag's release with whatever the units produced.
+# Cut a GitHub release for a v1.2.3 tag, from release.yml or by hand: it runs
+# scripts/ci, packages every unit, and only then creates the tag's release with
+# whatever the units produced.
+#
+#   scripts/release prepare   say whether a release is due and at what version
+#   scripts/release v1.2.3    cut the release for a tag
+#
+# prepare is the step before the tag and reaches neither GitHub nor the tag. A
+# release is due when a commit since the highest v* tag is a feat, a fix or a
+# breaking change: breaking is a major, feat a minor, fix a patch, and the
+# highest wins. Where CHANGELOG.md exists its Unreleased section is retitled as
+# that version, which is the section the release then reads its notes from.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
@@ -11,6 +20,108 @@ cd "$repo_root"
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=libs/unit.sh
 source "$repo_root/scripts/libs/unit.sh"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=libs/result.sh
+source "$repo_root/scripts/libs/result.sh"
+
+prepare() {
+  if (( $# != 0 )); then
+    echo "Usage: scripts/release prepare" >&2
+    exit 2
+  fi
+
+  # The highest version, not the nearest tag: a tag that is not a plain
+  # v1.2.3, a release candidate included, is not a release to count from.
+  local last="" since="the first commit" range=HEAD major=0 minor=0 patch=0
+  last="$(git tag --merged HEAD --list 'v*' --sort=-v:refname |
+    grep -E -m1 '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)"
+  if [[ -n "$last" ]]; then
+    since="$last"
+    range="$last..HEAD"
+    IFS=. read -r major minor patch <<<"${last#v}"
+  fi
+
+  # A type is read from the start of a subject, so a merge record that quotes
+  # one is not that type. The footer is the other place a commit says breaking.
+  local subjects bodies bump=""
+  subjects="$(git log --format=%s "$range")"
+  bodies="$(git log --format=%b "$range")"
+  if grep -qE '^[a-z]+(\([^)]*\))?!: ' <<<"$subjects" ||
+    grep -qE '^BREAKING[ -]CHANGE: ' <<<"$bodies"; then
+    bump="major"
+  elif grep -qE '^feat(\([^)]*\))?: ' <<<"$subjects"; then
+    bump="minor"
+  elif grep -qE '^fix(\([^)]*\))?: ' <<<"$subjects"; then
+    bump="patch"
+  else
+    echo "No release due: no feat, fix or breaking commit since $since."
+    return
+  fi
+
+  case "$bump" in
+    major) major=$((major + 1)) minor=0 patch=0 ;;
+    minor) minor=$((minor + 1)) patch=0 ;;
+    patch) patch=$((patch + 1)) ;;
+  esac
+  local version="$major.$minor.$patch"
+
+  if [[ -f CHANGELOG.md ]]; then
+    retitle_unreleased "$version"
+  fi
+  echo "Release due: v$version ($bump, since $since)."
+}
+
+# Retitles CHANGELOG.md's Unreleased section as <version>, opens an empty one
+# above it, and points the links at the new tag. The file is replaced only once
+# the whole rewrite is known to be good, so a refusal changes nothing.
+retitle_unreleased() {
+  local version="$1" base entries
+  entries="$(awk '
+    /^## / { collecting = ($0 == "## [Unreleased]"); next }
+    collecting && /^- / { print }
+  ' CHANGELOG.md)"
+  if [[ -z "$entries" ]]; then
+    echo "CHANGELOG.md has no entry under ## [Unreleased], so v$version would publish empty notes." >&2
+    echo "Write the entries for this release, then run scripts/release prepare again." >&2
+    exit 1
+  fi
+
+  # The repository's address comes from the link already there, which is the
+  # one place the file states it.
+  base="$(sed -nE 's|^\[Unreleased\]: (https?://[^/]+/[^/]+/[^/]+)/.*$|\1|p' CHANGELOG.md | head -n 1)"
+  if [[ -z "$base" ]]; then
+    echo "CHANGELOG.md has no [Unreleased] link naming the repository, so the links cannot be rewritten." >&2
+    exit 1
+  fi
+
+  local rewritten
+  rewritten="$(mktemp)"
+  awk -v version="$version" -v day="$(date +%F)" -v base="$base" '
+    $0 == "## [Unreleased]" && !retitled {
+      print
+      print ""
+      print "## [" version "] - " day
+      retitled = 1
+      next
+    }
+    /^\[Unreleased\]: / && !linked {
+      print "[Unreleased]: " base "/compare/v" version "...HEAD"
+      print "[" version "]: " base "/releases/tag/v" version
+      linked = 1
+      next
+    }
+    { print }
+  ' CHANGELOG.md > "$rewritten"
+  cat "$rewritten" > CHANGELOG.md
+  rm -f "$rewritten"
+  echo "Retitled the Unreleased section of CHANGELOG.md as ## [$version]."
+}
+
+if [[ "${1:-}" == prepare ]]; then
+  shift
+  prepare "$@"
+  exit 0
+fi
 
 # An explicit argument wins over GITHUB_REF_NAME so a workflow_dispatch run,
 # where the ref is a branch rather than the tag being released, can pass the
@@ -56,7 +167,7 @@ if [[ -f CHANGELOG.md ]]; then
   # so a version absent from it has not been cut yet whatever the tag says.
   if [[ -z "$notes" ]]; then
     echo "CHANGELOG.md has no entries under ## [$version], so $tag would publish empty notes."
-    echo "Retitle the Unreleased section as ## [$version] - $(date +%F) before tagging."
+    echo "Run scripts/release prepare, which retitles the Unreleased section, before tagging."
     exit 1
   fi
 
@@ -117,13 +228,54 @@ for unit in ${units[@]+"${units[@]}"}; do
   artifacts+=(${produced[@]+"${produced[@]}"})
 done
 
+# What the release says about its own files: a SHA-256 for each, named as a
+# consumer downloads it, and an SPDX SBOM of the tree they were built from.
+# Both are written before the tag is cut and attached beside the files, so a
+# release that promised a file never publishes without them. tmp/release/ is
+# emptied first: what is attached is what this run wrote. release.yml reads
+# the same two paths to attest, where GitHub offers that.
+proof_dir="tmp/release"
+rm -rf "$proof_dir"
+
 if (( ${#artifacts[@]} > 0 )); then
   echo "Artifacts: ${artifacts[*]}"
+  mkdir -p "$proof_dir"
+
+  for artifact in "${artifacts[@]}"; do
+    (cd "$(dirname "$artifact")" && sha256sum -- "$(basename "$artifact")")
+  done > "$proof_dir/SHA256SUMS"
+  result checksums pass "${#artifacts[@]} file(s) in $proof_dir/SHA256SUMS"
+
+  sbom="$proof_dir/sbom.spdx.json"
+  if ! command -v trivy > /dev/null 2>&1; then
+    result sbom unavailable "trivy is not on PATH, so this release would ship files with no SBOM"
+    exit 1
+  elif ! trivy fs --quiet --format spdx-json --output "$sbom" . || [[ ! -s "$sbom" ]]; then
+    result sbom FAIL "trivy wrote no SBOM to $sbom"
+    exit 1
+  fi
+  result sbom pass "$sbom"
+
+  # Attestation is release.yml's, after the release exists and only in a public
+  # repository, and it tells this script so. Every other release, one cut by
+  # hand included, says in its notes that its files are unattested.
+  if [[ "${RELEASE_ATTESTED:-}" != true ]]; then
+    unattested="The files attached to this release carry no build attestation. Check a download against SHA256SUMS."
+    if [[ -f CHANGELOG.md ]]; then
+      notes_args=(--notes "$notes"$'\n\n'"$unattested")
+    else
+      notes_args=(--notes "$unattested" --generate-notes)
+    fi
+  fi
+
+  artifacts+=("$proof_dir/SHA256SUMS" "$sbom")
 else
   # A repository where nothing ships an artifact still cuts a release: the tag
   # and the notes are the release, and an empty asset list is an outcome rather
-  # than a half-finished job.
+  # than a half-finished job. With no file there is nothing to describe.
   echo "Artifacts: none, since no unit here ships one."
+  result checksums not-applicable "no unit here ships a file"
+  result sbom not-applicable "no unit here ships a file"
 fi
 
 gh release create "$tag" --title "$tag" "${notes_args[@]}" "${artifacts[@]}"

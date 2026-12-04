@@ -85,7 +85,7 @@ root_folders=(
 root_files=(
   # Shipped by the template payload.
   AGENTS.md .commitlintrc.yaml .env .gitattributes .gitignore .mcp.json
-  .pre-commit-config.yaml .worktreeinclude
+  .pre-commit-config.yaml .worktreeinclude schedules.json
 
   # Written into a repository when it is generated from the template.
   .repo-template.json

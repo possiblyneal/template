@@ -2130,6 +2130,90 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(json.loads(record.read_text()), published)
             self.assertEqual(gh_calls(str(Path(directory) / "gh")), [])
 
+    def schedules_stub(self, destination: Path, table: str, status: int = 0) -> Path:
+        """A stand-in `scripts/schedules` printing `table`, logging each call."""
+        log = Path(f"{destination}.schedules-calls")
+        script = destination / "scripts/schedules"
+        script.parent.mkdir(exist_ok=True)
+        script.write_text(
+            "#!/bin/sh\n"
+            f'echo "$PWD $*" >> "{log}"\n'
+            f"cat <<'TABLE'\n{table}TABLE\n"
+            f"exit {status}\n"
+        )
+        script.chmod(0o755)
+        return log
+
+    def test_a_published_destination_registers_its_schedules(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, _ = self.ready(directory)
+            destination = fixture.destination
+            log = self.schedules_stub(
+                destination,
+                "repo-settings      pass             created owner/destination:repo-settings\n",
+            )
+
+            [entry] = self.publish(directory, destination)
+
+            self.assertEqual(entry["status"], "published")
+            self.assertEqual(log.read_text(), f"{destination} apply\n")
+            self.assertEqual(
+                entry["schedules"],
+                ["repo-settings: pass (created owner/destination:repo-settings)"],
+            )
+            record = json.loads(Path(f"{destination}.publish.json").read_text())
+            self.assertEqual(record["schedules"], entry["schedules"])
+
+    def test_a_host_without_orca_still_publishes_and_reports_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, _ = self.ready(directory)
+            self.schedules_stub(
+                fixture.destination,
+                "orca               unavailable      the Orca CLI is not installed\n",
+                status=1,
+            )
+
+            [entry] = self.publish(directory, fixture.destination)
+
+            self.assertEqual(entry["status"], "published")
+            self.assertEqual(
+                entry["schedules"],
+                ["orca: unavailable (the Orca CLI is not installed)"],
+            )
+
+    def test_a_schedules_command_that_prints_no_row_is_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, _ = self.ready(directory)
+            self.schedules_stub(fixture.destination, "broke early\n", status=1)
+
+            [entry] = self.publish(directory, fixture.destination)
+
+            self.assertEqual(entry["status"], "published")
+            self.assertEqual(entry["schedules"], ["unavailable (broke early)"])
+
+    def test_a_destination_without_the_command_has_nothing_to_register(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, _ = self.ready(directory)
+
+            [entry] = self.publish(directory, fixture.destination)
+
+            self.assertEqual(
+                entry["schedules"],
+                ["not-applicable (the destination has no scripts/schedules)"],
+            )
+
+    def test_a_refused_destination_registers_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, _ = self.ready(directory)
+            log = self.schedules_stub(fixture.destination, "x pass y\n")
+            git("switch", "-q", "main", cwd=fixture.destination)
+
+            [entry] = self.publish(directory, fixture.destination)
+
+            self.assertEqual(entry["status"], "refused")
+            self.assertNotIn("schedules", entry)
+            self.assertFalse(log.exists())
+
 
 class VerifyTests(unittest.TestCase):
     """Reading the checks and the pull request back after publish."""
@@ -2411,6 +2495,38 @@ class ReportTests(unittest.TestCase):
         self.assertIn("- `scripts/check`: pass on 1/2 destinations", lines)
         self.assertIn("- Template commit on each head equals the target: 1/2", lines)
         self.assertIn("[[FILL: pending-action]]", lines)
+
+    def test_it_reports_the_schedules_each_publish_registered(self) -> None:
+        self.records(
+            "alpha",
+            publish={
+                "status": "published",
+                "detail": "https://github.com/owner/alpha/pull/7",
+                "schedules": [
+                    "repo-settings: pass (updated owner/alpha:repo-settings: prompt)"
+                ],
+            },
+        )
+        self.records(
+            "beta",
+            publish={"status": "refused", "detail": "nothing ahead"},
+            verify={"status": "not-published", "detail": "nothing ahead"},
+        )
+
+        _, report = self.report()
+
+        lines = report.splitlines()
+        section = lines[lines.index("### Schedules") + 1 :]
+        self.assertEqual(
+            section[:2],
+            [
+                (
+                    "- owner/alpha: repo-settings: pass "
+                    "(updated owner/alpha:repo-settings: prompt)"
+                ),
+                "- owner/beta: not reached (no pull request published)",
+            ],
+        )
 
     def test_an_unpublished_destination_leaves_a_cleanup_slot(self) -> None:
         self.records("alpha")

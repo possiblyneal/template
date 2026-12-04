@@ -449,6 +449,11 @@ Where they **fail, or are unobserved**:
   is an unclaimed capability rather than a limitation. On a public repository `security_and_analysis`
   even carries `dependabot_security_updates.status` directly in the repository body the script
   already fetches.
+
+  > Overtaken by [issue #380](https://github.com/possiblyneal/template/issues/380):
+  > `scripts/repo-settings check` now reads both endpoints, as its `dependabot-alerts` and
+  > `security-updates` rows, and `allow_auto_merge` as its `auto-merge` row.
+  > `github-unattended-merge.md` records the fields.
 - **"Code scanning: unavailable" is not observed either.** No script reads `code-scanning/alerts`.
   The record lives in `.repo-template.json` under `generation.features` and `scripts/github-parity`
   enforces only that the `codeql.yml` omission is *recorded*, not that code scanning is actually off.

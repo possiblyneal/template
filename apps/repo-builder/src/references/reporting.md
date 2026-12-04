@@ -103,6 +103,9 @@ Two flows add lines to this shape rather than filling it as given, and each keep
 - Merge settings overwritten (generate into existing content only): <setting>: <prior value> -> <applied value> | declined by user, recorded in `generation.features`
 - Issue tracker: <GitHub Issues via gh (the default) | the tracker recorded in `generation.features.issue_tracker`>; labels: created (<names>) | renamed to the spelling in force (<old -> new>; label search is case-sensitive, so anything pinned to the old string stops matching) | already present | none created (<reason>)
 
+### Schedules
+- <job>: <state> (<detail>), one per row `scripts/schedules apply` printed (generate, update) | not reached (<reason>)
+
 ### Verification
 One line per check, from `scripts/summarize <command>` rather than from a filter built for the occasion.
 

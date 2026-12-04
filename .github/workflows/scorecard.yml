@@ -1,0 +1,119 @@
+name: Scorecard
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    # Several checks move with time rather than with a push: a dependency goes
+    # unmaintained, a pin falls behind. A weekly run measures a repository
+    # nobody has pushed to.
+    - cron: "23 8 * * 3"
+
+# The floor every job starts from; each job widens it to what it needs.
+permissions:
+  contents: read
+
+concurrency:
+  group: scorecard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The Scorecard action is free for a public repository and needs GitHub
+  # Advanced Security on a private one, the same line code scanning draws for
+  # the results it would upload. So a private repository stands down here
+  # rather than failing: it cannot fix this from inside the repository, and the
+  # workflow starts measuring by itself the day the repository goes public.
+  # Scorecard is not a required check, so a skipped analysis blocks nothing.
+  visibility:
+    name: Scorecard available
+    # Hosted by default. A repository that sets a `RUNNER` variable runs this
+    # job on its own machine instead, and must leave it unset while it is
+    # public: a self-hosted runner there lets any fork's pull request run
+    # arbitrary code on the host.
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    outputs:
+      public: ${{ steps.check.outputs.public }}
+    steps:
+      # Read from the API rather than github.event.repository, which a
+      # scheduled run's event does not carry: the weekly run would compare a
+      # null against "public" and stand down on a public repository.
+      - name: Check that the repository is public
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          visibility="$(gh api "repos/${GITHUB_REPOSITORY}" --jq .visibility)"
+          # An absent key prints the literal null at exit 0. Not knowing the
+          # answer is a failure to report, not a private repository.
+          if [ -z "${visibility}" ] || [ "${visibility}" = "null" ]; then
+            echo "::error title=Visibility unreadable::gh api returned no visibility for ${GITHUB_REPOSITORY}, so whether Scorecard can run is unknown."
+            exit 1
+          fi
+          if [ "${visibility}" = "public" ]; then
+            echo "public=true" >> "${GITHUB_OUTPUT}"
+            echo "Repository is public. Scorecard runs."
+            exit 0
+          fi
+          echo "public=false" >> "${GITHUB_OUTPUT}"
+          echo "Repository visibility is \`${visibility}\`, so Scorecard did not run: the action covers public repositories." >> "${GITHUB_STEP_SUMMARY}"
+
+  analysis:
+    name: Scorecard analysis
+    needs: visibility
+    if: needs.visibility.outputs.public == 'true'
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Read the workflow runs some checks score.
+      actions: read
+      # Upload the results to code scanning.
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Results stay in this repository's code scanning. Publishing them to the
+      # Scorecard API, which the badge reads, is a separate decision with its
+      # own token and workflow restrictions, and is off.
+      - name: Run Scorecard
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: false
+
+      - name: Upload to code scanning
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: results.sarif
+
+  # A scheduled run has nobody watching it, so a failure there would otherwise
+  # be lost. This job is the only one that may write issues, and it does so
+  # only for a run the schedule started: scripts/scheduled-run-issue opens one
+  # issue on failure, comments on it while it stays red and closes it on green.
+  # An analysis that stood down on a private repository is skipped, which
+  # counts as green.
+  scheduled-run-issue:
+    name: Scheduled run issue
+    needs: [visibility, analysis]
+    if: ${{ always() && github.event_name == 'schedule' }}
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Open, update or close the scheduled-run issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VISIBILITY_RESULT: ${{ needs.visibility.result }}
+          ANALYSIS_RESULT: ${{ needs.analysis.result }}
+        run: scripts/scheduled-run-issue "$GITHUB_WORKFLOW" "$VISIBILITY_RESULT" "$ANALYSIS_RESULT"

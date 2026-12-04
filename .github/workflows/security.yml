@@ -108,3 +108,27 @@ jobs:
       # from .pre-commit-config.yaml.
       - name: Run local security checks
         run: scripts/security
+
+  # A scheduled run has nobody watching it, so a failure there would otherwise
+  # be lost. This job is the only one that may write issues, and it does so
+  # only for a run the schedule started: scripts/scheduled-run-issue opens one
+  # issue on failure, comments on it while it stays red and closes it on green.
+  # It is not a required check; on a pull request it is skipped.
+  scheduled-run-issue:
+    name: Scheduled run issue
+    needs: security
+    if: ${{ always() && github.event_name == 'schedule' }}
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Open, update or close the scheduled-run issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SECURITY_RESULT: ${{ needs.security.result }}
+        run: scripts/scheduled-run-issue "$GITHUB_WORKFLOW" "$SECURITY_RESULT"

@@ -54,6 +54,7 @@ from retrofit import (
     record_path,
     required_record,
     run_tool,
+    schedule_rows,
     setting_line,
     write_labels,
     write_log_path,
@@ -515,10 +516,13 @@ def manifest(arguments: argparse.Namespace) -> dict[str, object]:
 
 
 # The `main` ruleset every generated repository starts with. Its required
-# contexts are the job `name:` of each job in the payload's ci.yml and
-# security.yml and of codeql.yml's `scanning`, which test_generate.py holds it
-# to: a check run reports the job's `name:`, not its id, so a context spelled
-# any other way stays pending and leaves the default branch never mergeable.
+# contexts are the job `name:` of each job in the payload's ci.yml, of
+# security.yml's `security` and of codeql.yml's `scanning`, which
+# test_generate.py holds it to: a check run reports the job's `name:`, not its
+# id, so a context spelled any other way stays pending and leaves the default
+# branch never mergeable. The `scheduled-run-issue` job of security.yml and
+# codeql.yml runs on `schedule` alone, so it is not required either.
+# scorecard.yml never runs on a pull request, so none of its jobs is required.
 # An analyze leg is one context per language and release.yml never runs on a
 # pull request, so neither is required.
 # The writes a plan or visibility can withhold. The host refuses them with 403
@@ -884,6 +888,16 @@ def render_report(arguments: argparse.Namespace) -> dict[str, object]:
         *settings_lines(configured),
         f"- Issue tracker: {recorded or default}; labels: "
         f"{labels_line(labelled, tracker)}",
+    )
+
+    report.section("### Schedules")
+    scheduled = record_path(prefix, "schedules.txt")
+    report.add(
+        *(
+            [f"- {row}" for row in schedule_rows(scheduled.read_text(encoding="utf-8"))]
+            if scheduled.is_file()
+            else ["- not reached (step 13 wrote no schedules record)"]
+        )
     )
 
     report.section("### Verification")

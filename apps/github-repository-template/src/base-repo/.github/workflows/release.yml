@@ -33,6 +33,14 @@ jobs:
     # arbitrary code on the host.
     runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
+    # The attest steps below mint a signing certificate, store the attestation
+    # and record the artifact, which is the last three. A job-level block
+    # replaces the workflow's, so the release's own write is restated.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -41,6 +49,14 @@ jobs:
       # manifest is present but its toolchain is missing.
       - name: Set up toolchains
         uses: ./.github/actions/setup-toolchains
+
+      # scripts/release writes an SBOM with trivy for a unit that ships a file,
+      # and stops before the tag when it cannot. The version is pinned for the
+      # reason security.yml gives; bump the two together.
+      - name: Install trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.73.0
 
       # On a tag push GITHUB_REF_NAME is the tag. A workflow_dispatch run is
       # dispatched against a branch, so the tag comes from the input instead.
@@ -51,4 +67,35 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
           GH_TOKEN: ${{ github.token }}
+          # Whether the steps below will attest, so the notes of a release
+          # they skip say its files are unattested.
+          RELEASE_ATTESTED: ${{ !github.event.repository.private }}
         run: scripts/release "$RELEASE_TAG"
+
+      # GitHub offers attestation to a public repository and, on this plan, to
+      # no private one. The guard is on visibility so this file is the same in
+      # every repository, and on the checksums so a release with no file, which
+      # has no subject, attests nothing.
+      - name: Decide whether to attest
+        id: proof
+        env:
+          PUBLIC: ${{ !github.event.repository.private }}
+        run: |
+          if [[ "$PUBLIC" == true && -s tmp/release/SHA256SUMS ]]; then
+            echo "attest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "attest=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Attest build provenance
+        if: steps.proof.outputs.attest == 'true'
+        uses: actions/attest@v4
+        with:
+          subject-checksums: tmp/release/SHA256SUMS
+
+      - name: Attest the SBOM
+        if: steps.proof.outputs.attest == 'true'
+        uses: actions/attest@v4
+        with:
+          subject-checksums: tmp/release/SHA256SUMS
+          sbom-path: tmp/release/sbom.spdx.json
