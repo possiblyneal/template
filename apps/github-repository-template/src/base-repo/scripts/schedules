@@ -104,20 +104,23 @@ differences() {
   echo "${found[*]-}"
 }
 
+# create <name> <trigger> <prompt> <precheck> [--disabled]: enabled unless told
+# otherwise, which only a replacement of a paused automation does.
 create() {
   "$orca" automations create --name "$1" --trigger "$2" --prompt "$3" --precheck "$4" \
     --provider claude --repo "path:$checkout" --workspace-mode new-per-run \
-    --base-branch "$branch" --enabled --json >/dev/null 2>&1
+    --base-branch "$branch" "${5:---enabled}" --json >/dev/null 2>&1
 }
 
 # Orca edits the schedule, prompt, precheck and base branch in place. The
 # repository and workspace mode are fixed at creation, so a difference there
-# replaces the automation.
+# replaces the automation, paused if the one it replaces was.
 repair() {
-  local name="$1" differing=" $5 " id
+  local name="$1" differing=" $5 " id enabled=--enabled
   id="$(host_field "$name" .id)"
   if [[ "$differing" == *" repository "* || "$differing" == *" workspace-mode "* ]]; then
-    "$orca" automations remove "$id" --json >/dev/null 2>&1 && create "$1" "$2" "$3" "$4"
+    [[ "$(host_field "$name" '(.enabled == false)')" != true ]] || enabled=--disabled
+    "$orca" automations remove "$id" --json >/dev/null 2>&1 && create "$1" "$2" "$3" "$4" "$enabled"
   else
     "$orca" automations edit "$id" --trigger "$2" --prompt "$3" --precheck "$4" \
       --base-branch "$branch" --json >/dev/null 2>&1

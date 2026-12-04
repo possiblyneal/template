@@ -347,6 +347,23 @@ out="$(schedules apply)"
 assert_line '^repo-settings +pass +unchanged.*paused'
 assert_eq "$(automation o/r:repo-settings .enabled)" "false" "enabled after apply"
 
+# Orca's record names another checkout, which apply can only correct by
+# replacing the automation.
+fixture "apply that replaces an automation keeps it paused or enabled as it was"
+schedules apply > /dev/null
+schedules pause > /dev/null
+jq 'map(.runContext.path = "/elsewhere")' "$work/orca/automations.json" > "$work/orca/next"
+mv "$work/orca/next" "$work/orca/automations.json"
+out="$(schedules apply)"
+assert_line '^repo-settings +pass +updated .*repository'
+assert_eq "$(automation o/r:repo-settings .runContext.path)" "$work" "repository"
+assert_eq "$(automation o/r:repo-settings .enabled)" "false" "enabled after replacing a paused automation"
+schedules resume > /dev/null
+jq 'map(.runContext.path = "/elsewhere")' "$work/orca/automations.json" > "$work/orca/next"
+mv "$work/orca/next" "$work/orca/automations.json"
+schedules apply > /dev/null
+assert_eq "$(automation o/r:repo-settings .enabled)" "true" "enabled after replacing an enabled automation"
+
 fixture "a paused schedule that differs from the file still fails check"
 schedules apply > /dev/null
 schedules pause > /dev/null
