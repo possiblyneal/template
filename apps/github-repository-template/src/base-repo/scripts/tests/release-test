@@ -189,4 +189,203 @@ else
   pass
 fi
 
+# scripts/release prepare, the step before the tag: whether a release is due,
+# the version the commit types since the last v* tag call for, and the
+# changelog's Unreleased section retitled as that version. Nothing here reaches
+# gh, so a call to the stub is itself a failure.
+commit() {
+  git -C "$work" commit -q --allow-empty -m "$1" ${2:+-m "$2"}
+}
+
+prepare() {
+  (cd "$work" && GH_TRACE="$work/gh-called" scripts/release prepare "$@" 2>&1)
+}
+
+changelog() {
+  cat > "$work/CHANGELOG.md" <<'LOG'
+# Changelog
+
+## [Unreleased]
+
+### Added
+
+- A thing with "quotes" and a \ backslash.
+
+## [1.2.3] - 2026-01-02
+
+### Fixed
+
+- An old thing.
+
+[Unreleased]: https://github.com/o/r/compare/v1.2.3...HEAD
+[1.2.3]: https://github.com/o/r/releases/tag/v1.2.3
+LOG
+}
+
+# prepare_says <case> <expected line>: the run passed and printed the line.
+prepare_says() {
+  if (( status != 0 )); then
+    fail "prepare failed (exit $status): $out"
+  elif ! grep -qxF -- "$1" <<< "$out"; then
+    fail "prepare did not print '$1': $out"
+  elif [[ -e "$work/gh-called" ]]; then
+    fail "prepare called gh: $(cat "$work/gh-called")"
+  else
+    pass
+  fi
+}
+
+fixture "no feat, fix or breaking commit since the tag is no release due"
+changelog
+commit "feat: first"
+git -C "$work" tag v1.2.3
+commit "docs: explain"
+commit "chore(deps): bump a thing"
+commit "Merge #7: A prefix that says feat: nothing into main"
+before="$(cat "$work/CHANGELOG.md")"
+out="$(prepare)"
+status=$?
+prepare_says "No release due: no feat, fix or breaking commit since v1.2.3."
+if [[ "$(cat "$work/CHANGELOG.md")" == "$before" ]]; then pass; else fail "prepare changed the changelog with no release due"; fi
+
+fixture "a fix since the tag is a patch"
+commit "feat: first"
+git -C "$work" tag v1.2.3
+commit "fix(parser): handle an empty file"
+out="$(prepare)"
+status=$?
+prepare_says "Release due: v1.2.4 (patch, since v1.2.3)."
+
+fixture "a feat beside a fix is a minor"
+commit "feat: first"
+git -C "$work" tag v1.2.3
+commit "fix: one"
+commit "feat(cli): two"
+commit "fix: three"
+out="$(prepare)"
+status=$?
+prepare_says "Release due: v1.3.0 (minor, since v1.2.3)."
+
+fixture "a breaking subject beside a feat is a major"
+commit "feat: first"
+git -C "$work" tag v1.2.3
+commit "feat: two"
+commit "refactor(api)!: drop the old flag"
+out="$(prepare)"
+status=$?
+prepare_says "Release due: v2.0.0 (major, since v1.2.3)."
+
+fixture "a breaking footer is a major"
+commit "feat: first"
+git -C "$work" tag v1.2.3
+commit "fix: one" "BREAKING CHANGE: the output format changed"
+out="$(prepare)"
+status=$?
+prepare_says "Release due: v2.0.0 (major, since v1.2.3)."
+
+fixture "the highest version tag is the one counted from"
+commit "feat: first"
+git -C "$work" tag v1.2.3
+commit "feat: two"
+git -C "$work" tag v1.10.0
+git -C "$work" tag v1.10.0-rc1
+git -C "$work" tag vnext
+commit "fix: three"
+out="$(prepare)"
+status=$?
+prepare_says "Release due: v1.10.1 (patch, since v1.10.0)."
+
+fixture "a repository with no tag counts from its first commit"
+commit "chore: start"
+commit "feat: first"
+out="$(prepare)"
+status=$?
+prepare_says "Release due: v0.1.0 (minor, since the first commit)."
+
+fixture "a repository with no tag and nothing to release is no release due"
+commit "chore: start"
+out="$(prepare)"
+status=$?
+prepare_says "No release due: no feat, fix or breaking commit since the first commit."
+
+fixture "the changelog's Unreleased section is retitled as the version"
+changelog
+commit "feat: first"
+git -C "$work" tag v1.2.3
+commit "feat: two"
+out="$(prepare)"
+status=$?
+prepare_says "Release due: v1.3.0 (minor, since v1.2.3)."
+today="$(date +%F)"
+wanted="# Changelog
+
+## [Unreleased]
+
+## [1.3.0] - $today
+
+### Added
+
+- A thing with \"quotes\" and a \\ backslash.
+
+## [1.2.3] - 2026-01-02
+
+### Fixed
+
+- An old thing.
+
+[Unreleased]: https://github.com/o/r/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/o/r/releases/tag/v1.3.0
+[1.2.3]: https://github.com/o/r/releases/tag/v1.2.3"
+if [[ "$(cat "$work/CHANGELOG.md")" == "$wanted" ]]; then pass; else fail "the changelog reads: $(cat "$work/CHANGELOG.md")"; fi
+if check="$(cd "$work" && scripts/changelog-check CHANGELOG.md 2>&1)"; then pass; else fail "the retitled changelog is not well-formed: $check"; fi
+
+fixture "a first release retitles a changelog whose link still points at commits"
+commit "fix: first"
+printf '# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- A thing.\n\n[Unreleased]: https://github.com/o/r/commits/main\n' > "$work/CHANGELOG.md"
+out="$(prepare)"
+status=$?
+prepare_says "Release due: v0.0.1 (patch, since the first commit)."
+if grep -qxF '[Unreleased]: https://github.com/o/r/compare/v0.0.1...HEAD' "$work/CHANGELOG.md" &&
+  grep -qxF '[0.0.1]: https://github.com/o/r/releases/tag/v0.0.1' "$work/CHANGELOG.md"; then
+  pass
+else
+  fail "the links were not rewritten: $(cat "$work/CHANGELOG.md")"
+fi
+
+fixture "a release due with an empty Unreleased section fails and changes nothing"
+commit "feat: first"
+printf '# Changelog\n\n## [Unreleased]\n\n[Unreleased]: https://github.com/o/r/commits/main\n' > "$work/CHANGELOG.md"
+before="$(cat "$work/CHANGELOG.md")"
+out="$(prepare)"
+status=$?
+if (( status == 0 )); then
+  fail "prepare passed with nothing under Unreleased: $out"
+elif ! grep -q 'no entry under ## \[Unreleased\]' <<< "$out"; then
+  fail "prepare failed without naming why: $out"
+elif [[ "$(cat "$work/CHANGELOG.md")" != "$before" ]]; then
+  fail "prepare changed a changelog it refused"
+else
+  pass
+fi
+
+fixture "a changelog with no Unreleased link fails and changes nothing"
+commit "feat: first"
+printf '# Changelog\n\n## [Unreleased]\n\n### Added\n\n- A thing.\n' > "$work/CHANGELOG.md"
+before="$(cat "$work/CHANGELOG.md")"
+out="$(prepare)"
+status=$?
+if (( status == 0 )); then
+  fail "prepare passed with no Unreleased link to rewrite: $out"
+elif [[ "$(cat "$work/CHANGELOG.md")" != "$before" ]]; then
+  fail "prepare changed a changelog it refused"
+else
+  pass
+fi
+
+fixture "prepare takes no argument"
+commit "feat: first"
+out="$(prepare v1.2.3)"
+status=$?
+if (( status == 2 )); then pass; else fail "exit status: wanted 2, got $status: $out"; fi
+
 report
