@@ -14,7 +14,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/libs/harness.sh"
 
 # The Orca CLI as scripts/schedules uses it: automations list, create, edit and
 # remove over one JSON array in $ORCA_STATE/automations.json, each call logged
-# to $ORCA_STATE/calls. A record carries the fields the real CLI returns for
+# to $ORCA_STATE/calls, and repo list from $ORCA_STATE/repos.json where a case
+# wrote one; without it the stub cannot say which checkouts Orca knows. A record carries the fields the real CLI returns for
 # the flags it was given.
 orca_stub() {
   mkdir -p "$work/orca"
@@ -26,6 +27,10 @@ state="$ORCA_STATE/automations.json"
 printf '%s\n' "$1 $2" >> "$ORCA_STATE/calls"
 [[ -e "$ORCA_STATE/broken" ]] && exit 1
 [[ "$2" == edit && -e "$ORCA_STATE/refuse-edit" ]] && exit 1
+if [[ "$1 $2" == "repo list" && -e "$ORCA_STATE/repos.json" ]]; then
+  jq '{ok: true, result: {repos: .}}' "$ORCA_STATE/repos.json"
+  exit
+fi
 [[ "$1" == automations ]] || exit 2
 sub="$2"
 shift 2
@@ -78,6 +83,11 @@ fixture() {
   git -C "$work" remote add origin https://github.com/o/r.git
   orca_stub
   schedule "$settings_job"
+}
+
+# known_checkouts <repo json...>: the checkouts the stubbed Orca has registered.
+known_checkouts() {
+  printf '%s\n' "$@" | jq -s . > "$work/orca/repos.json"
 }
 
 schedules() {
@@ -274,6 +284,31 @@ neighbours() {
   jq '. + [{id: "other", name: "o/other:repo-settings", enabled: true}, {id: "hand", name: "Tidy the heap: nightly", enabled: true}]' \
     "$work/orca/automations.json" > "$work/orca/next" && mv "$work/orca/next" "$work/orca/automations.json"
 }
+
+fixture "apply from a clone Orca does not know registers the checkout Orca has for the origin"
+known_checkouts "{\"path\": \"/operator/r\", \"gitRemoteIdentity\": {\"canonicalKey\": \"github.com/O/R\"}}" \
+  "{\"path\": \"/operator/other\", \"gitRemoteIdentity\": {\"canonicalKey\": \"github.com/o/other\"}}"
+out="$(schedules apply)"
+status=$?
+assert_eq "$status" 0 "exit status"
+assert_eq "$(automation o/r:repo-settings .runContext.path)" "/operator/r" "repository"
+out="$(schedules check)"
+assert_line '^repo-settings +pass +registered'
+
+fixture "apply from a checkout Orca knows registers that checkout"
+known_checkouts "{\"path\": \"/operator/r\", \"gitRemoteIdentity\": {\"canonicalKey\": \"github.com/o/r\"}}" \
+  "{\"path\": \"$work\", \"gitRemoteIdentity\": {\"canonicalKey\": \"github.com/o/r\"}}"
+out="$(schedules apply)"
+assert_eq "$(automation o/r:repo-settings .runContext.path)" "$work" "repository"
+
+fixture "apply where Orca knows no checkout of the repository fails and registers nothing"
+known_checkouts "{\"path\": \"/operator/other\", \"gitRemoteIdentity\": {\"canonicalKey\": \"github.com/o/other\"}}" \
+  '{"path": "/operator/plain", "gitRemoteIdentity": null}'
+out="$(schedules apply)"
+status=$?
+assert_line '^orca +FAIL +no checkout of o/r is registered'
+assert_eq "$(( status != 0 ))" 1 "exit status"
+assert_eq "$(calls create)" 0 "create calls"
 
 fixture "pause disables this repository's automations and no other"
 schedule "$settings_job" "${settings_job/repo-settings/second}"

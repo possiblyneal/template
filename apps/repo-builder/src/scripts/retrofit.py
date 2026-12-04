@@ -2568,6 +2568,16 @@ def read_summary(path: Path) -> list[Row]:
     return rows
 
 
+def schedule_rows(table: str) -> list[str]:
+    """`scripts/schedules` Result rows as report lines: `<job>: <state> (<detail>)`."""
+    rows = []
+    for line in table.splitlines():
+        if matched := SUMMARY_ROW.match(line):
+            check, state, detail = matched.groups()
+            rows.append(f"{check}: {state}" + (f" ({detail})" if detail else ""))
+    return rows
+
+
 def failing(rows: list[Row]) -> list[Row]:
     return [row for row in rows if row.state in ("FAIL", "unavailable")]
 

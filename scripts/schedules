@@ -5,6 +5,8 @@ set -euo pipefail
 # or report whether the host already matches the file. Each job becomes one
 # Orca automation named <owner>/<repo>:<job>, run by Claude Code in a new
 # worktree from the default branch.
+# The automation belongs to the checkout Orca has registered for this
+# repository, whichever clone or worktree this runs in.
 #
 # check reads and never changes. apply creates what is missing, edits what
 # differs and removes an automation of this repository the file no longer
@@ -204,6 +206,25 @@ registered_repositories() {
   jq -r '[.[] | .name | select(test("^[^/: ]+/[^/: ]+:[a-z0-9][a-z0-9-]*$")) | sub(":[^:]*$"; "")] | unique[]' <<<"$automations"
 }
 
+# The path Orca knows the repository by. That is this worktree's main checkout
+# when Orca has it registered, and otherwise the checkout Orca has registered
+# with this repository's origin, so an apply from a throwaway clone, as a
+# template update makes, lands on the checkout the Operator works in. Empty
+# when Orca lists its repositories and none is this one. An Orca that does not
+# list them leaves the main checkout standing.
+known_checkout() {
+  local main repos
+  main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+  if ! repos="$("$orca" repo list --json 2>/dev/null | jq -ce 'select(.ok == true) | .result.repos' 2>/dev/null)"; then
+    echo "$main"
+    return
+  fi
+  jq -r --arg main "$main" --arg key "github.com/$slug" '
+    if any(.[]; .path == $main) then $main
+    else first(.[] | select((.gitRemoteIdentity.canonicalKey // "" | ascii_downcase) == ($key | ascii_downcase)) | .path) // ""
+    end' <<<"$repos"
+}
+
 mode="${1:-}"
 all=0
 case "$mode" in
@@ -264,9 +285,12 @@ if [[ "$mode" == pause || "$mode" == resume ]]; then
 fi
 
 branch="$(default_branch)"
-# The main checkout, which is the path Orca knows the repository by, whichever
-# worktree this runs in.
-checkout="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+checkout="$(known_checkout)"
+if [[ -z "$checkout" ]]; then
+  result orca FAIL "no checkout of $slug is registered in Orca; add one, then run scripts/schedules apply"
+  tally
+  exit
+fi
 
 count="$(jq '.jobs | length' "$schedule_file")"
 if (( count == 0 )); then

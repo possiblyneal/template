@@ -54,6 +54,7 @@ from retrofit import (
     record_path,
     required_record,
     run_tool,
+    schedule_rows,
     setting_line,
     write_labels,
     write_log_path,
@@ -886,6 +887,16 @@ def render_report(arguments: argparse.Namespace) -> dict[str, object]:
         *settings_lines(configured),
         f"- Issue tracker: {recorded or default}; labels: "
         f"{labels_line(labelled, tracker)}",
+    )
+
+    report.section("### Schedules")
+    scheduled = record_path(prefix, "schedules.txt")
+    report.add(
+        *(
+            [f"- {row}" for row in schedule_rows(scheduled.read_text(encoding="utf-8"))]
+            if scheduled.is_file()
+            else ["- not reached (step 13 wrote no schedules record)"]
+        )
     )
 
     report.section("### Verification")

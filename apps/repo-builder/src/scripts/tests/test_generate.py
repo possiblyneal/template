@@ -1359,6 +1359,59 @@ class RenderTests(unittest.TestCase):
             Path(f"{records}.check.txt").write_text(SUMMARY_PASS)
         return fixture, records
 
+    def _report(self, fixture: dict, records: str) -> str:
+        result = run_generate(
+            "report",
+            "--records",
+            records,
+            "--repository",
+            "acme/billing-service",
+            "--visibility",
+            "private",
+            cwd=fixture["template_repo"],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return Path(json.loads(result.stdout)["path"]).read_text()
+
+    def _schedules(self, report: str) -> list[str]:
+        lines = report.splitlines()
+        section = lines[lines.index("### Schedules") + 1 :]
+        return section[: section.index("")]
+
+    def test_the_report_lists_the_schedules_step_13_registered(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, records = self._records(directory)
+            Path(f"{records}.schedules.txt").write_text(
+                "repo-settings      pass             created acme/billing-service:repo-settings\n"
+                "scripts/schedules exited 0: 0 FAIL, 0 unavailable, 0 not-applicable, 1 pass\n"
+            )
+
+            self.assertEqual(
+                self._schedules(self._report(fixture, records)),
+                ["- repo-settings: pass (created acme/billing-service:repo-settings)"],
+            )
+
+    def test_the_report_says_schedules_are_unavailable_without_orca(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, records = self._records(directory)
+            Path(f"{records}.schedules.txt").write_text(
+                "orca               unavailable      the Orca CLI is not installed\n"
+            )
+
+            self.assertEqual(
+                self._schedules(self._report(fixture, records)),
+                ["- orca: unavailable (the Orca CLI is not installed)"],
+            )
+
+    def test_a_generate_that_registered_no_schedules_says_so(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, records = self._records(directory)
+
+            self.assertEqual(
+                self._schedules(self._report(fixture, records)),
+                ["- not reached (step 13 wrote no schedules record)"],
+            )
+
     def test_a_full_record_set_leaves_slots_only_for_judgement(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture, records = self._records(directory)
