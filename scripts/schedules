@@ -11,6 +11,12 @@ set -euo pipefail
 # declares, so a second apply has nothing to do. Neither touches an automation
 # whose name does not start with this repository's <owner>/<repo>:, nor whether
 # an automation is enabled once it exists.
+#
+# pause disables this repository's automations and resume re-enables them;
+# neither reads schedules.json, so a broken file never stands between the
+# Operator and stopping unattended work. With --all they cover every
+# repository's schedules on the host, a row per repository. A paused schedule
+# is not-applicable under check, never pass.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
@@ -22,7 +28,7 @@ source "$repo_root/scripts/libs/result.sh"
 schedule_file="schedules.json"
 
 usage() {
-  echo "Usage: scripts/schedules check|apply" >&2
+  echo "Usage: scripts/schedules check|apply|pause [--all]|resume [--all]" >&2
 }
 
 # The Orca CLI. On Linux it is orca-ide, since a bare orca there is the GNOME
@@ -136,7 +142,14 @@ judge_job() {
   fi
 
   differing="$(differences "$name" "$trigger" "$prompt" "$precheck")"
-  if [[ -z "$differing" ]]; then
+  # Asked as a comparison: jq's // would read a false .enabled as absent.
+  if [[ -z "$differing" && "$(host_field "$name" '(.enabled == false)')" == true ]]; then
+    if [[ "$mode" == check ]]; then
+      result "$job" not-applicable "paused; scripts/schedules resume re-enables $name"
+    else
+      result "$job" pass "unchanged $name (paused)"
+    fi
+  elif [[ -z "$differing" ]]; then
     result "$job" pass "$([[ "$mode" == check ]] && echo "registered as $name" || echo "unchanged $name")"
   elif [[ "$mode" == check ]]; then
     result "$job" FAIL "$name differs in: $differing; run scripts/schedules apply"
@@ -165,12 +178,46 @@ judge_undeclared() {
   done < <(jq -r --arg p "$slug:" '.[] | select(.name | startswith($p)) | [.id, .name] | @tsv' <<<"$automations")
 }
 
+# set_enabled <owner>/<repo>: disables or enables every automation named for
+# that repository, in one row.
+set_enabled() {
+  local repo="$1" flag=--disabled done_word=paused ids id count=0
+  [[ "$mode" == resume ]] && { flag=--enabled; done_word=resumed; }
+  ids="$(jq -r --arg p "$repo:" '.[] | select(.name | startswith($p)) | .id' <<<"$automations")"
+  if [[ -z "$ids" ]]; then
+    result "$repo" not-applicable "no schedules registered"
+    return
+  fi
+  while read -r id; do
+    if ! "$orca" automations edit "$id" "$flag" --json >/dev/null 2>&1; then
+      result "$repo" FAIL "orca could not set $flag on automation $id"
+      return
+    fi
+    count=$(( count + 1 ))
+  done <<<"$ids"
+  result "$repo" pass "$done_word $count schedule(s)"
+}
+
+# Every <owner>/<repo> with a schedule on the host: the automations named
+# <owner>/<repo>:<job>, which is the shape apply gives a schedule and no other.
+registered_repositories() {
+  jq -r '[.[] | .name | select(test("^[^/: ]+/[^/: ]+:[a-z0-9][a-z0-9-]*$")) | sub(":[^:]*$"; "")] | unique[]' <<<"$automations"
+}
+
 mode="${1:-}"
+all=0
 case "$mode" in
-  check | apply) ;;
+  check | apply) (( $# == 1 )) || { usage; exit 2; } ;;
+  pause | resume)
+    if (( $# == 2 )) && [[ "$2" == --all ]]; then
+      all=1
+    elif (( $# != 1 )); then
+      usage
+      exit 2
+    fi
+    ;;
   *) usage; exit 2 ;;
 esac
-(( $# == 1 )) || { usage; exit 2; }
 
 if ! command -v jq >/dev/null 2>&1; then
   result jq unavailable "jq is not installed"
@@ -178,8 +225,9 @@ if ! command -v jq >/dev/null 2>&1; then
   exit
 fi
 
-problem="$(schedule_problem)"
-if [[ -z "$problem" ]] && ! slug="$(repo_slug)"; then
+problem=""
+[[ "$mode" == pause || "$mode" == resume ]] || problem="$(schedule_problem)"
+if [[ -z "$problem" && "$all" == 0 ]] && ! slug="$(repo_slug)"; then
   problem="origin names no <owner>/<repo>"
 fi
 if [[ -n "$problem" ]]; then
@@ -197,6 +245,20 @@ fi
 listing="$("$orca" automations list --json 2>/dev/null)" || listing=""
 if ! automations="$(jq -ce 'select(.ok == true) | .result.automations' <<<"$listing" 2>/dev/null)"; then
   result orca unavailable "$orca automations list did not answer"
+  tally
+  exit
+fi
+
+if [[ "$mode" == pause || "$mode" == resume ]]; then
+  if (( all == 0 )); then
+    set_enabled "$slug"
+  else
+    repositories="$(registered_repositories)"
+    [[ -n "$repositories" ]] || result schedules not-applicable "no repository has a schedule registered"
+    while read -r repository; do
+      [[ -z "$repository" ]] || set_enabled "$repository"
+    done <<<"$repositories"
+  fi
   tally
   exit
 fi

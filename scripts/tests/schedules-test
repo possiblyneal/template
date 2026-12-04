@@ -4,7 +4,8 @@
 # call. Covers the absent CLI, a first and a repeated apply, each way the host
 # can differ from schedules.json (unregistered, drifted, undeclared), a prompt
 # carrying quotes, backslashes and newlines, a malformed or missing schedule
-# file, and the schedule file this repository ships.
+# file, the schedule file this repository ships, and pause and resume for one
+# repository and for all, a paused schedule under check and apply included.
 set -uo pipefail
 
 # shellcheck source-path=SCRIPTDIR
@@ -24,6 +25,7 @@ set -euo pipefail
 state="$ORCA_STATE/automations.json"
 printf '%s\n' "$1 $2" >> "$ORCA_STATE/calls"
 [[ -e "$ORCA_STATE/broken" ]] && exit 1
+[[ "$2" == edit && -e "$ORCA_STATE/refuse-edit" ]] && exit 1
 [[ "$1" == automations ]] || exit 2
 sub="$2"
 shift 2
@@ -265,5 +267,98 @@ if [[ "$(automation o/r:repo-settings .rrule)" == FREQ=WEEKLY* ]]; then
 else
   fail "the shipped trigger is not weekly: $(automation o/r:repo-settings .rrule)"
 fi
+
+# A second repository's schedule and an automation that is no schedule, beside
+# this repository's own.
+neighbours() {
+  jq '. + [{id: "other", name: "o/other:repo-settings", enabled: true}, {id: "hand", name: "Tidy the heap: nightly", enabled: true}]' \
+    "$work/orca/automations.json" > "$work/orca/next" && mv "$work/orca/next" "$work/orca/automations.json"
+}
+
+fixture "pause disables this repository's automations and no other"
+schedule "$settings_job" "${settings_job/repo-settings/second}"
+schedules apply > /dev/null
+neighbours
+out="$(schedules pause)"
+status=$?
+assert_eq "$status" 0 "exit status"
+assert_line '^o/r +pass +paused 2 '
+assert_eq "$(automation o/r:repo-settings .enabled)" "false" "first job"
+assert_eq "$(automation o/r:second .enabled)" "false" "second job"
+assert_eq "$(automation o/other:repo-settings .enabled)" "true" "another repository's automation"
+
+fixture "resume re-enables this repository's automations"
+schedules apply > /dev/null
+schedules pause > /dev/null
+out="$(schedules resume)"
+status=$?
+assert_eq "$status" 0 "exit status"
+assert_line '^o/r +pass +resumed 1 '
+assert_eq "$(automation o/r:repo-settings .enabled)" "true" "enabled"
+
+fixture "check reports a paused schedule as paused and apply leaves it paused"
+schedules apply > /dev/null
+schedules pause > /dev/null
+out="$(schedules check)"
+status=$?
+assert_eq "$status" 0 "exit status"
+assert_line '^repo-settings +not-applicable +paused'
+if grep -qE '^repo-settings +pass' <<<"$out"; then
+  fail "a paused schedule read as pass: $out"
+else
+  pass
+fi
+out="$(schedules apply)"
+assert_line '^repo-settings +pass +unchanged.*paused'
+assert_eq "$(automation o/r:repo-settings .enabled)" "false" "enabled after apply"
+
+fixture "a paused schedule that differs from the file still fails check"
+schedules apply > /dev/null
+schedules pause > /dev/null
+schedule "${settings_job/BYDAY=MO/BYDAY=TU}"
+out="$(schedules check)"
+assert_line '^repo-settings +FAIL +.*trigger'
+
+fixture "pause with nothing registered has nothing to do"
+out="$(schedules pause)"
+status=$?
+assert_eq "$status" 0 "exit status"
+assert_line '^o/r +not-applicable'
+assert_eq "$(calls edit)" 0 "edit calls"
+
+fixture "pause --all covers every repository's schedules, one row each"
+schedules apply > /dev/null
+neighbours
+out="$(schedules pause --all)"
+status=$?
+assert_eq "$status" 0 "exit status"
+assert_line '^o/r +pass +paused 1 '
+assert_line '^o/other +pass +paused 1 '
+assert_eq "$(automation o/other:repo-settings .enabled)" "false" "the other repository's schedule"
+assert_eq "$(automation 'Tidy the heap: nightly' .enabled)" "true" "an automation that is no schedule"
+out="$(schedules resume --all)"
+assert_line '^o/other +pass +resumed 1 '
+assert_eq "$(automation o/other:repo-settings .enabled)" "true" "the other repository's schedule after resume"
+assert_eq "$(automation o/r:repo-settings .enabled)" "true" "this repository's schedule after resume"
+
+fixture "pause does not need a usable schedule file"
+schedules apply > /dev/null
+echo '{"jobs": [' > "$work/schedules.json"
+out="$(schedules pause)"
+assert_line '^o/r +pass +paused 1 '
+
+fixture "pause without the Orca CLI is unavailable"
+out="$(PATH="$(minimal_path bash dirname jq git)" schedules pause --all)"
+status=$?
+assert_line '^orca +unavailable'
+assert_eq "$(( status != 0 ))" 1 "exit status"
+
+fixture "a pause Orca refuses fails naming the repository"
+schedules apply > /dev/null
+touch "$work/orca/refuse-edit"
+out="$(schedules pause)"
+status=$?
+assert_line '^o/r +FAIL'
+assert_eq "$(( status != 0 ))" 1 "exit status"
 
 report

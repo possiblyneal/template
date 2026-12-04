@@ -58,3 +58,11 @@ effort and "a few safe options". (`create --help`)
 
 An automation is host state, created and edited through the CLI; `schedulerOwner` read
 `local_host_service` on the existing one. No file in a repository declares it.
+
+## Disabling an automation
+
+`automations edit <id> --disabled` disables an automation and `--enabled` re-enables it.
+Probed on 2026-12-04 with `orca-ide` on a throwaway automation created `--disabled`: the
+record's `enabled` read `true` after `edit --enabled` and `false` after `edit --disabled`,
+and the automation was then removed. `automations disable`, `enable`, `pause` and `update`
+are not subcommands. `scripts/schedules pause` and `resume` use the `edit` form.
