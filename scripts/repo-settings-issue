@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Keep one issue for hosted settings that have drifted, for the scheduled
+# settings check nobody watches. Runs scripts/repo-settings check and reads its
+# Result table:
+#
+#   scripts/repo-settings-issue
+#
+# A FAIL row opens the issue titled "Hosted settings have drifted", labelled
+# needs-triage, or rewrites the one already open, so the issue always lists
+# what the last run found: each drifted setting as it stands and what restores
+# it. A check with no FAIL and nothing unread closes it.
+#
+# It writes issues and nothing else: no hosted setting is changed from here,
+# for the reason scripts/repo-settings gives. A setting the check could not
+# read is not drift and not a clean result either, so it closes nothing and
+# the command exits non-zero, as it does when gh fails: the schedule's precheck
+# then lets the agent session start to report why.
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+if (( $# != 0 )); then
+  echo "Usage: scripts/repo-settings-issue" >&2
+  exit 2
+fi
+
+command -v jq >/dev/null 2>&1 || { echo "repo-settings-issue: jq is not installed" >&2; exit 1; }
+
+check_status=0
+table="$(scripts/repo-settings check)" || check_status=$?
+printf '%s\n' "$table"
+
+# The table's layout is scripts/libs/result.sh's: a row is a check, a state and
+# a detail, and a finding sits under its FAIL row indented 21 spaces.
+drift=""
+unread=""
+under_fail=0
+while IFS= read -r line; do
+  if [[ "$line" =~ ^([^[:space:]]+)[[:space:]]+(pass|not-applicable|unavailable|FAIL)[[:space:]]+(.*)$ ]]; then
+    under_fail=0
+    case "${BASH_REMATCH[2]}" in
+      FAIL)
+        drift+="- **${BASH_REMATCH[1]}**: ${BASH_REMATCH[3]}"$'\n'
+        under_fail=1
+        ;;
+      unavailable) unread+="- **${BASH_REMATCH[1]}**: ${BASH_REMATCH[3]}"$'\n' ;;
+    esac
+  elif (( under_fail == 1 )) && [[ "$line" == "                     "* ]]; then
+    drift+="  - ${line:21}"$'\n'
+  else
+    under_fail=0
+  fi
+done <<<"$table"
+
+if [[ -z "$drift" ]] && { [[ -n "$unread" ]] || (( check_status != 0 )); }; then
+  echo "The settings check did not finish reading; the issue is left as it is."
+  exit 1
+fi
+
+title="Hosted settings have drifted"
+
+# The search narrows the listing; the title is then matched whole, since a
+# search matches words and would take a similar issue for this one.
+listing="$(gh issue list --state open --limit 100 --search "\"$title\" in:title" --json number,title)"
+number="$(jq -r --arg t "$title" 'first(.[] | select(.title == $t) | .number) // empty' <<<"$listing")"
+
+if [[ -n "$drift" ]]; then
+  body="\`scripts/repo-settings check\` found hosted settings that differ from what this repository relies on. Each line gives the setting as it stands and what restores it.
+
+$drift"
+  if [[ -n "$unread" ]]; then
+    body+="
+The same run could not read these, so they are not judged:
+
+$unread"
+  fi
+  body+="
+Opened by the scheduled run \`repo-settings\`, which changes no hosted setting. Each scheduled run rewrites this list, and one that finds no drift closes this issue."
+  if [[ -n "$number" ]]; then
+    gh issue edit "$number" --body "$body"
+    echo "Rewrote issue #$number."
+  else
+    gh issue create --title "$title" --label needs-triage --body "$body"
+    echo "Opened an issue."
+  fi
+  [[ -z "$unread" ]] || exit 1
+elif [[ -n "$number" ]]; then
+  gh issue close "$number" --comment "The scheduled run \`repo-settings\` found no drifted hosted setting."
+  echo "Closed issue #$number."
+else
+  echo "No hosted setting has drifted and no issue is open."
+fi

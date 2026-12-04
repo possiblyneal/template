@@ -107,6 +107,8 @@ The specific operating parameters for the AI agent.
 
 `scripts/scheduled-run-issue`: Keeps one issue per workflow for a scheduled run nobody watched. Called by the closing job of `security.yml` and `codeql.yml` with the workflow's name and each earlier job's result: a failed scheduled run opens the issue titled `Scheduled <workflow> run failed`, labelled `needs-triage`, or comments on the one already open; a green one closes it; a cancelled run, or one no schedule started, changes nothing. That job is the only one in either workflow with `issues: write`.
 
+`scripts/repo-settings-issue`: Keeps one issue for drifted hosted settings. Runs `scripts/repo-settings check` and reads its table: a `FAIL` row opens the issue titled `Hosted settings have drifted`, labelled `needs-triage`, or rewrites the one already open with each drifted setting as it stands and what restores it; a check with no `FAIL` and nothing unread closes it. A setting the check could not read closes nothing and the command exits non-zero. It writes issues and never a hosted setting. The `repo-settings` job in `schedules.json` runs it as its precheck, so a scheduled run starts an agent session only when the command failed.
+
 `.structure-allow`: Convention (not a shipped file) for the permission the Layout rules refer to — one path per line to allow a named exception, a trailing `/` to stop the audit descending into a tracked fixture tree, save for one lookup that keeps a prefix over a domain's `src/` from failing the domain it defines. Absent until a repository needs one.
 
 `tools/`: Convention (not a shipped directory) for helpers that must be built before they run, one directory per program.
