@@ -266,17 +266,22 @@ status=$?
 assert_line '^schedules +FAIL +.*origin'
 assert_eq "$(( status != 0 ))" 1 "exit status"
 
-fixture "the shipped schedule file registers the hosted settings check"
+fixture "the shipped schedule file registers every job it declares"
 cp "$harness_root/schedules.json" "$work/schedules.json"
 out="$(schedules apply)"
 status=$?
 assert_eq "$status" 0 "exit status"
 assert_eq "$(automation o/r:repo-settings .workspaceMode)" "new_per_run" "workspace mode"
-if [[ "$(automation o/r:repo-settings .rrule)" == FREQ=WEEKLY* ]]; then
-  pass
-else
-  fail "the shipped trigger is not weekly: $(automation o/r:repo-settings .rrule)"
-fi
+for job in $(jq -r '.jobs[].name' "$harness_root/schedules.json"); do
+  if [[ "$(automation "o/r:$job" .rrule)" == FREQ=WEEKLY* ]]; then
+    pass
+  else
+    fail "the shipped trigger of $job is not weekly: $(automation "o/r:$job" .rrule)"
+  fi
+  assert_eq "$(automation "o/r:$job" .precheck.command)" \
+    "$(jq -r --arg n "$job" '.jobs[] | select(.name == $n) | .precheck' "$harness_root/schedules.json")" "precheck of $job"
+  assert_line "^$job +pass +created o/r:$job"
+done
 
 # A second repository's schedule and an automation that is no schedule, beside
 # this repository's own.

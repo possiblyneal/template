@@ -5,6 +5,12 @@
       "trigger": "FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0",
       "prompt": "This is the scheduled run `repo-settings`. Run `scripts/repo-settings-issue` and report what it printed and its exit status; if it failed, say why. Change no hosted setting.",
       "precheck": "! scripts/repo-settings-issue"
+    },
+    {
+      "name": "land",
+      "trigger": "FREQ=WEEKLY;BYDAY=TU;BYHOUR=9;BYMINUTE=0",
+      "prompt": "This is the scheduled run `land`. Run `/ship land --scheduled` and report each pull request it merged or left open, with the reason. Merge nothing outside the scheduled scope. Never run `/ship all`.",
+      "precheck": "! gh pr list --state open --limit 1000 --json author,headRefName --jq 'any(.[]; .author.login == \"app/dependabot\" or (.headRefName | startswith(\"repo-builder/\"))) | not' | grep -qx true"
     }
   ]
 }

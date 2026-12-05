@@ -12,7 +12,7 @@ Keep scripts in one directory regardless of caller. Read the script or suite hea
 |---|---|
 | Operator | `doctor`, `check`, `fix`, `clean`, `run`, `integration`, `package`, `summarize`, `repo-settings check`, `schedules check`, `schedules apply`, `schedules pause`, `schedules resume`, `release prepare` |
 | `.github/` | `ci`, `ci-tested`, `security`, `release`, `detect`, `changelog-check`, `system-packages`, `script-tests`, `scheduled-run-issue` |
-| Schedules | `repo-settings-issue` (the `repo-settings` job's precheck and prompt in `schedules.json`) |
+| Schedules | `repo-settings-issue` (the `repo-settings` job's precheck and prompt in `schedules.json`). The `land` job's precheck is a `gh pr list` in `schedules.json` itself, held by `tests/land-schedule-test` |
 | Pre-commit | `adr-index`, `structure`, `payload-parity`, `attribute-commit` (with `--check` at `commit-msg`), `changelog-check` and `protect-branch` (`pre-push`), `worktree-cleanup` (`post-checkout`, `post-merge`) |
 | Other hooks | `attribute-commit` (`prepare-commit-msg`), `worktree-cleanup --report` (SessionStart) |
 

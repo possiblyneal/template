@@ -145,7 +145,7 @@ Toolchain folders: `scripts/structure`'s `toolchain_folders` pairs a file with t
 
 `.env`: Git-ignored file for local secrets and environment variables.
 
-`schedules.json`: The repository's schedules — per job a name, a weekly trigger as an RRULE, the prompt its scheduled run starts with, and a precheck command that exits non-zero when there is nothing to do. Template-managed; `scripts/schedules` registers it.
+`schedules.json`: The repository's schedules — per job a name, a weekly trigger as an RRULE, the prompt its scheduled run starts with, and a precheck command that exits non-zero when there is nothing to do. Template-managed; `scripts/schedules` registers it. It ships two jobs: `repo-settings` on Monday keeps the drifted-settings issue, and `land` on Tuesday, the day after Dependabot's weekly run, starts `/ship land --scheduled` when a Dependabot or `repo-builder/` pull request is open. A precheck that could not read its answer lets the run start, so the failure is reported instead of skipped.
 
 `.gitignore`: Specifies intentionally untracked files and directories.
 
