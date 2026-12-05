@@ -48,6 +48,14 @@ unset CI_DRY_RUN
 harness_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 harness_path="$PATH"
 
+# The operator's pre-commit store, kept for a suite whose hook needs an
+# environment already installed there. scratch_repo gives every fixture its
+# own store instead: every pre-commit command first records its config in the
+# store's SQLite database, and when suites running at once share one, that
+# write can fail with "database is locked", so the command does nothing.
+# shellcheck disable=SC2034 # read by the suites that source this file
+harness_pre_commit_home="${PRE_COMMIT_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/pre-commit}"
+
 # Where mktemp puts fixtures, resolved through symlinks so the cleanup guard
 # below compares like with like: on macOS TMPDIR is /var/folders/..., which is
 # a symlink into /private/var, and pwd -P reports the latter.
@@ -64,13 +72,15 @@ work=""
 
 # A fresh scratch repository: a mktemp directory, git-initialised with an
 # identity so a fixture can commit, the scripts tree copied in, and an empty
-# bin/ at the head of PATH for stub. Removes the previous one first, so a suite
-# calls this per case and never cleanup.
+# bin/ at the head of PATH for stub, and a pre-commit store inside .git, where
+# git status does not see it. Removes the previous one first, so a suite calls
+# this per case and never cleanup.
 scratch_repo() {
   cleanup
   work="$(mktemp -d)"
   work="$(cd "$work" && pwd -P)"
   git -C "$work" init -q
+  export PRE_COMMIT_HOME="$work/.git/pre-commit"
   git -C "$work" config user.email test@example.com
   git -C "$work" config user.name test
   git -C "$work" config commit.gpgsign false

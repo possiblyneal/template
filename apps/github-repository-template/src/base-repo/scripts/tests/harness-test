@@ -111,6 +111,25 @@ echo "$work"
 SUITE
 if [[ -n "$out" && ! -e "$out" ]]; then pass; else fail "left behind: '$out'"; fi
 
+# Every pre-commit command writes to its store's database first, so suites
+# that share one store fail each other's commands under load. Read from a
+# child process, as pre-commit would: an unexported store passes an echo. The
+# caller's own store is unset first, since an inherited export would carry a
+# plain assignment in scratch_repo to the child and hide a missing export.
+scratch_repo
+current="each scratch repository has its own pre-commit store"
+suite <<'SUITE'
+unset PRE_COMMIT_HOME
+scratch_repo
+echo "$work $(printenv PRE_COMMIT_HOME)"
+SUITE
+read -r fixture_dir store <<< "$out"
+if [[ -n "$fixture_dir" && "$store" == "$fixture_dir"/* ]]; then
+  pass
+else
+  fail "the store is not inside the fixture: '$out'"
+fi
+
 # mktemp honours TMPDIR, so a guard written against /tmp silently keeps every
 # fixture on a host where TMPDIR points elsewhere -- which is every macOS.
 scratch_repo

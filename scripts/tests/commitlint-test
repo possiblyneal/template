@@ -33,6 +33,10 @@ source "$repo_root/scripts/tests/libs/harness.sh"
 # existence. That is a check that did not run reading as a check that passed.
 fixture() {
   scratch_repo
+  # The operator's store, where the Node environment is installed once, rather
+  # than a fresh one that would fetch it from npm for every case. The only
+  # suite here sharing that store, so no other suite's write can lock it.
+  export PRE_COMMIT_HOME="$harness_pre_commit_home"
   current="$1"
   {
     # Each key and whatever list form it carries, copied verbatim -- a wrapped

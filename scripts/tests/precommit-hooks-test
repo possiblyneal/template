@@ -140,12 +140,13 @@ fi
 if command -v pre-commit >/dev/null 2>&1; then
   fixture "plain pre-commit install writes every configured hook" 'default_install_hook_types: [pre-commit, commit-msg, pre-push, post-checkout, post-merge]
 repos: []'
-  (cd "$work" && pre-commit install > /dev/null)
+  install_out="$(cd "$work" && pre-commit install 2>&1)"
+  install_status=$?
   got="$(cd "$work" && pre_commit_hooks_missing .pre-commit-config.yaml)"
   if [[ -z "$got" ]]; then
     pass
   else
-    fail "pre-commit install left hooks missing: '$got'"
+    fail "pre-commit install exited $install_status and left hooks missing: '$got'; it printed: $install_out"
   fi
 fi
 
