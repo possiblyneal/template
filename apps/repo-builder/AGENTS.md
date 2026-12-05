@@ -136,7 +136,7 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
     verified section says the review was still to come, where an attended body says the review was skipped.
   - `publish` — pushes each destination's branch and opens its pull request with `<destination>.pr-body.md`, refusing one off a `repo-builder/` branch, with nothing ahead of the origin default
     branch, or whose body holds a `[[FILL:` slot. It is separate from `run` so the remote gate stays the parent's, and records each result as `<destination>.publish.json`; a destination whose record
-    already says `published` keeps it and is not pushed again. A branch already on origin with an open pull request is recorded as `published` with that pull request and is not pushed over. A published destination then has `scripts/schedules apply` run in it, a host write under no remote gate, and its rows kept in the
+    already says `published` keeps it and is not pushed again. A branch already on origin with an open pull request is recorded as `published` with that pull request and is not pushed over. One there at another commit with no open pull request is `refused`. A published destination then has `scripts/schedules apply` run in it, a host write under no remote gate, and its rows kept in the
     record as `schedules`; a host without Orca or a missing command is a row there and never fails the publish.
   - `verify` — reads each published pull request back, as step 9 of `references/update.md` describes. It waits on `gh pr checks`, and records `{destination, status, pull_request, base, head, files,
     template_commit, checks}` in `<destination>.verify.json`, with `not-published` for a destination whose `.publish.json` is missing or not `published`.

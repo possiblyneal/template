@@ -2107,6 +2107,33 @@ class PublishTests(unittest.TestCase):
                 [["pr", "list"]],
             )
 
+    def test_another_commit_on_origin_with_no_pull_request_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, origin = self.ready(directory)
+            destination = fixture.destination
+            branch = f"repo-builder/{fixture.target[:12]}"
+            git("push", "-q", "origin", branch, cwd=destination)
+            earlier = git_output("rev-parse", branch, cwd=origin)
+            git(
+                "commit",
+                "-q",
+                "--amend",
+                "--no-edit",
+                "--no-verify",
+                "--date=2001-01-01T00:00:00",
+                cwd=destination,
+            )
+
+            [entry] = self.publish(directory, destination)
+
+            self.assertEqual(entry["status"], "refused")
+            self.assertIn("no open pull request", entry["detail"])
+            self.assertEqual(git_output("rev-parse", branch, cwd=origin), earlier)
+            self.assertEqual(
+                [call[:2] for call in gh_calls(str(Path(directory) / "gh"))],
+                [["pr", "list"]],
+            )
+
     def test_a_pushed_branch_with_no_pull_request_gets_one(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture, _ = self.ready(directory)

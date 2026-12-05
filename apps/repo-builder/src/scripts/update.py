@@ -1291,6 +1291,14 @@ def publish_destination(destination: Path) -> dict[str, str]:
             return {"status": "failed", "detail": tail(listed.stderr)}
         if listed.stdout.strip():
             return {"status": "published", "detail": listed.stdout.split()[0]}
+        # A branch nobody has open is somebody's decision or a half-finished
+        # publish. This run's commit is not that one, and nothing is forced over it.
+        if on_origin.stdout.split()[0] != git_output(destination, "rev-parse", "HEAD"):
+            return {
+                "status": "refused",
+                "detail": f"{branch} is on origin at another commit with no open "
+                "pull request: delete the branch to publish it again",
+            }
     elif on_origin.returncode != 2:
         return {"status": "failed", "detail": tail(on_origin.stderr)}
     run_git(destination, "push", "-q", "-u", "origin", branch)
