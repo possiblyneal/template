@@ -724,8 +724,9 @@ out="$(due)"
 status=$?
 due_is 0 "Release due: v1.3.0 (minor, since v1.2.3)."
 
-# release.sh asks origin for the tag, so a tag only this clone has must not
-# make the landed release look tagged: the run would open nothing every week.
+# /ship release (release.sh in the ship skill) asks origin for the tag, so a
+# tag only this clone has must not make the landed release look tagged: the
+# run would open nothing every week.
 due_fixture "a tag only this clone has does not make a landed release tagged"
 commit "feat: a new thing"
 (cd "$work" && scripts/release prepare >/dev/null 2>&1)
