@@ -52,6 +52,7 @@ Keep scripts in one directory regardless of caller. Read the script or suite hea
 
 **Adding a suite:** Name it `tests/<name>-test`, report through `tests/libs/harness.sh`, test the public surface, and state coverage in the header.
 Suites run concurrently: use private scratch repositories or write only paths the suite owns outright.
+Each scratch repository has its own pre-commit store, since suites sharing one fail each other's `pre-commit` commands. A suite whose hook needs an environment from the operator's store exports `PRE_COMMIT_HOME="$harness_pre_commit_home"` after `scratch_repo`, as `commitlint-test` does.
 
 **Mirroring edits:** Apply changes under `scripts/` to `apps/github-repository-template/src/base-repo/scripts/` as well. `payload-parity` exempts this contract only.
 
