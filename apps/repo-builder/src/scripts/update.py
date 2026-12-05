@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import preflight
 import retrofit
@@ -34,6 +35,11 @@ CODEQL = ".github/workflows/codeql.yml"
 EXECUTABLE = "100755"
 SYMLINK = "120000"
 SLOT = "[[FILL:"
+ISSUE_TITLE = "Template update needs a hand"
+TRIAGE_ROLE = "needs-triage"
+# Where `mark` keeps the template commit the last batch run finished at. A ref
+# is shared by every worktree of the checkout, so `due` reads it from any.
+MARK_REF = "refs/repo-builder/batch-update"
 # The gate's pytest sandbox. An update that brings it brings the adapter that
 # runs pytest in parallel and shuffled, and fails without these two plugins.
 PYTEST_SANDBOX = "scripts/libs/pytest_sandbox.py"
@@ -967,6 +973,7 @@ def render_pr_body(arguments: argparse.Namespace) -> dict[str, object]:
     ]
     authored = proof["authored"]
     dropped = (apply["dependabot"] or {}).get("dropped", [])
+    schedule = getattr(arguments, "schedule", None)
     slots: list[str] = []
 
     def slot(name: str) -> str:
@@ -981,6 +988,7 @@ def render_pr_body(arguments: argparse.Namespace) -> dict[str, object]:
             ),
             "",
             *[f"- {commit}" for commit in commits],
+            *(["", f"Opened by the scheduled run `{schedule}`."] if schedule else []),
         ],
         "## Read first": [
             *[f"- `{path}`" for path in authored],
@@ -1012,7 +1020,11 @@ def render_pr_body(arguments: argparse.Namespace) -> dict[str, object]:
         ],
         "## Not verified": [
             (
-                "- Code review skipped: the copied lines were reviewed in the "
+                "- Code review had not run when this was written: the scheduled "
+                "run reviews this pull request once it is open and signs it off "
+                "with the `code-reviewed` label."
+                if schedule
+                else "- Code review skipped: the copied lines were reviewed in the "
                 "template repository and the copy proof stands in for it."
             ),
             "- CI on this pull request had not run when this was written.",
@@ -1138,7 +1150,10 @@ def run_destination(
 ) -> dict[str, object]:
     """One destination's mechanical steps, stopping at the first that needs a hand."""
     step = argparse.Namespace(
-        template_repo=arguments.template_repo, target=target, destination=destination
+        template_repo=arguments.template_repo,
+        target=target,
+        destination=destination,
+        schedule=arguments.schedule,
     )
     applied = apply_update(step)
     record_json(destination, ".apply.json", applied)
@@ -1222,7 +1237,13 @@ def run_update(arguments: argparse.Namespace) -> dict[str, object]:
             result = run_destination(arguments, destination, target)
         except PreflightError as error:
             result = outcome("stopped", str(error))
-        results.append({"destination": str(destination), **result})
+        entry = {"destination": str(destination), **result}
+        record_json(
+            destination,
+            ".run.json",
+            {**entry, "target": target, "schedule": arguments.schedule},
+        )
+        results.append(entry)
     return {"operation": "update-run", "destinations": results}
 
 
@@ -1240,6 +1261,46 @@ def publish_destination(destination: Path) -> dict[str, str]:
     ).removeprefix("origin/")
     if git_output(destination, "rev-list", "--count", f"origin/{base}..HEAD") == "0":
         return {"status": "refused", "detail": f"nothing ahead of origin/{base}"}
+    # An earlier run at this target may have published the branch already: its
+    # pull request stands, and a second commit of the same update is not pushed
+    # over it.
+    on_origin = run_git(
+        destination,
+        "ls-remote",
+        "--exit-code",
+        "origin",
+        f"refs/heads/{branch}",
+        check=False,
+    )
+    if on_origin.returncode == 0:
+        listed = execute(
+            destination,
+            "gh",
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--state",
+            "open",
+            "--json",
+            "url",
+            "--jq",
+            ".[].url",
+        )
+        if listed.returncode != 0:
+            return {"status": "failed", "detail": tail(listed.stderr)}
+        if listed.stdout.strip():
+            return {"status": "published", "detail": listed.stdout.split()[0]}
+        # A branch nobody has open is somebody's decision or a half-finished
+        # publish. This run's commit is not that one, and nothing is forced over it.
+        if on_origin.stdout.split()[0] != git_output(destination, "rev-parse", "HEAD"):
+            return {
+                "status": "refused",
+                "detail": f"{branch} is on origin at another commit with no open "
+                "pull request: delete the branch to publish it again",
+            }
+    elif on_origin.returncode != 2:
+        return {"status": "failed", "detail": tail(on_origin.stderr)}
     run_git(destination, "push", "-q", "-u", "origin", branch)
     created = execute(
         destination,
@@ -1284,6 +1345,196 @@ def publish(arguments: argparse.Namespace) -> dict[str, object]:
         record_json(destination, ".publish.json", entry)
         results.append(entry)
     return {"operation": "update-publish", "destinations": results}
+
+
+def triage_label(destination: Path) -> str:
+    """The destination's label for the `needs-triage` role, its default unless respelled."""
+    try:
+        document = json.loads((destination / MANIFEST).read_text(encoding="utf-8"))
+        labels = document["generation"]["features"]["triage_labels"]
+        return str(labels[TRIAGE_ROLE])
+    except (OSError, ValueError, KeyError, TypeError):
+        return TRIAGE_ROLE
+
+
+def issue_body(run: dict[str, Any], published: dict[str, Any] | None) -> str:
+    """What a destination's run left for a person, from its run and publish records."""
+    schedule = run.get("schedule")
+    short = str(run["target"])[:12]
+    drift = run.get("drift") or []
+    unavailable = run.get("settings_unavailable") or []
+    lines = [
+        (f"The scheduled run `{schedule}`" if schedule else "A batch template update")
+        + f" carried this repository toward template `{short}`.",
+        "",
+    ]
+    if published and published.get("status") == "published":
+        lines += [f"Its pull request is open: {published['detail']}", ""]
+    else:
+        lines += [
+            "No pull request was opened.",
+            "",
+            f"- Run status: `{run['status']}`",
+            *([f"- Detail: {run['detail']}"] if run.get("detail") else []),
+            *(
+                [f"- Publish: `{published['status']}` ({published.get('detail', '')})"]
+                if published
+                else []
+            ),
+            "",
+            (
+                "Run `/repo-builder` on this repository to finish the update by hand. "
+                "The next scheduled run that updates this repository rewrites this "
+                "issue, and closes it once the update's pull request is open and no "
+                "setting has drifted. A repository already on the template's commit "
+                "is not visited, so close this issue by hand once it is dealt with."
+            ),
+            "",
+        ]
+    if drift:
+        lines += [
+            "## Hosted settings that have drifted",
+            "",
+            "Each row carries the command that fixes it. Nothing was written.",
+            "",
+            *fence("\n".join(drift)),
+            "",
+        ]
+    if unavailable:
+        lines += [
+            "## Hosted settings that could not be read",
+            "",
+            *fence("\n".join(unavailable)),
+            "",
+        ]
+    return "\n".join(lines)
+
+
+def update_issue(destination: Path, run: dict[str, Any]) -> dict[str, str]:
+    """Open, rewrite or close the destination's one issue for what its run left.
+
+    The issue stands while the destination has no published pull request or
+    its settings check reported drift. It is matched by exact title among the
+    open issues, so a repeat run rewrites it and never opens a second.
+    """
+    publish_record = Path(f"{destination}.publish.json")
+    published = (
+        json.loads(publish_record.read_text(encoding="utf-8"))
+        if publish_record.is_file()
+        else None
+    )
+    listed = execute(
+        destination,
+        "gh",
+        "issue",
+        "list",
+        "--state",
+        "open",
+        "--search",
+        f'"{ISSUE_TITLE}" in:title',
+        "--json",
+        "number,title",
+    )
+    if listed.returncode != 0:
+        return {"status": "failed", "detail": tail(listed.stderr)}
+    numbers = [
+        str(issue["number"])
+        for issue in json.loads(listed.stdout)
+        if issue["title"] == ISSUE_TITLE
+    ]
+    number = numbers[0] if numbers else None
+    wanted = not (published and published.get("status") == "published") or bool(
+        run.get("drift")
+    )
+    if not wanted and number is None:
+        return {"status": "none", "detail": ""}
+    if not wanted:
+        assert number is not None
+        command = [
+            "close",
+            number,
+            "--comment",
+            "The update's pull request is open and no hosted setting has drifted.",
+        ]
+        status = "closed"
+    elif number is not None:
+        command = ["edit", number, "--body", issue_body(run, published)]
+        status = "rewritten"
+    else:
+        command = [
+            "create",
+            "--title",
+            ISSUE_TITLE,
+            "--label",
+            triage_label(destination),
+            "--body",
+            issue_body(run, published),
+        ]
+        status = "opened"
+    written = execute(destination, "gh", "issue", *command)
+    if written.returncode != 0:
+        return {"status": "failed", "detail": tail(written.stderr)}
+    return {
+        "status": status,
+        "detail": written.stdout.strip() or f"#{number}",
+    }
+
+
+def update_issues(arguments: argparse.Namespace) -> dict[str, object]:
+    """Bring each destination's issue in line with its run; it sends only `gh issue`."""
+    results: list[dict[str, object]] = []
+    for given in arguments.destination:
+        destination = given.resolve()
+        run = json.loads(read_record(destination, ".run.json"))
+        try:
+            result = update_issue(destination, run)
+        except PreflightError as error:
+            result = {"status": "failed", "detail": str(error)}
+        entry: dict[str, object] = {"destination": str(destination), **result}
+        record_json(destination, ".issue.json", entry)
+        results.append(entry)
+    return {"operation": "update-issue", "destinations": results}
+
+
+def origin_default_tip(template_repo: Path) -> str:
+    """The commit origin's default branch is at, read from origin and not this clone."""
+    listed = git_output(template_repo, "ls-remote", "--symref", "origin", "HEAD")
+    for line in listed.splitlines():
+        commit, _, name = line.partition("\t")
+        if name == "HEAD" and not commit.startswith("ref:"):
+            return commit
+    raise PreflightError("origin reports no default branch")
+
+
+def check_due(arguments: argparse.Namespace) -> dict[str, object]:
+    """Whether origin's default branch moved since the last batch run `mark`ed it.
+
+    Read-only, for a schedule's precheck: `main` exits 1 on `due` false, so
+    2, an origin that cannot be read, starts the run that then reports it.
+    """
+    template_repo = preflight.require_git_repository(
+        arguments.template_repo, "template repository"
+    )
+    target = origin_default_tip(template_repo)
+    marked = run_git(
+        template_repo, "rev-parse", "--verify", "-q", MARK_REF, check=False
+    ).stdout.strip()
+    return {
+        "operation": "update-due",
+        "due": marked != target,
+        "target": target,
+        "marked": marked or None,
+    }
+
+
+def mark_run(arguments: argparse.Namespace) -> dict[str, object]:
+    """Record the target a batch run finished at, for the next `due`."""
+    template_repo = preflight.require_git_repository(
+        arguments.template_repo, "template repository"
+    )
+    target = preflight.resolve_commit(template_repo, arguments.target)
+    run_git(template_repo, "update-ref", MARK_REF, target)
+    return {"operation": "update-mark", "target": target}
 
 
 def recorded_commit(repository: str) -> str | None:
@@ -1611,12 +1862,31 @@ def build_parser() -> argparse.ArgumentParser:
     several.add_argument("--target", required=True, help="template ref or commit")
     several.add_argument("--destination", type=Path, nargs="+", required=True)
     several.add_argument("--generated-by", required=True, help="model for the trailer")
+    several.add_argument(
+        "--schedule", help="the scheduled run this is, named in each body and record"
+    )
     several.set_defaults(handler=run_update)
     pushing = subparsers.add_parser(
         "publish", help="push each ready clone and open its pull request"
     )
     pushing.add_argument("--destination", type=Path, nargs="+", required=True)
     pushing.set_defaults(handler=publish)
+    filing = subparsers.add_parser(
+        "issue", help="open, rewrite or close each destination's issue for its run"
+    )
+    filing.add_argument("--destination", type=Path, nargs="+", required=True)
+    filing.set_defaults(handler=update_issues)
+    asking = subparsers.add_parser(
+        "due", help="exit 1 unless origin's default branch moved since the last mark"
+    )
+    asking.add_argument("--template-repo", type=Path, required=True)
+    asking.set_defaults(handler=check_due)
+    marking = subparsers.add_parser(
+        "mark", help="record the target a batch run finished at"
+    )
+    marking.add_argument("--template-repo", type=Path, required=True)
+    marking.add_argument("--target", required=True, help="template ref or commit")
+    marking.set_defaults(handler=mark_run)
     listing = subparsers.add_parser(
         "eligible", help="list an owner's repositories behind the target"
     )
@@ -1647,7 +1917,7 @@ def main() -> int:
     except PreflightError as error:
         preflight.fail(str(error))
     print(encode(result))
-    return 0
+    return 1 if result.get("due") is False else 0
 
 
 if __name__ == "__main__":

@@ -84,7 +84,7 @@ class Fixture:
         moves: dict[str, str] | None = None,
         held: dict[str, str | None] | None = None,
         executable: frozenset[str] = frozenset(),
-        features: dict[str, str] | None = None,
+        features: dict[str, Any] | None = None,
         overrides: list[dict[str, str]] | None = None,
         ignore: str = "",
     ) -> None:
@@ -2018,7 +2018,9 @@ class PublishTests(unittest.TestCase):
         git("remote", "set-head", "origin", "main", cwd=destination)
         return fixture, origin
 
-    def publish(self, directory: str, *destinations: Path) -> list[dict[str, Any]]:
+    def publish(
+        self, directory: str, *destinations: Path, open_pull_request: str = ""
+    ) -> list[dict[str, Any]]:
         gh = Path(directory) / "gh"
         gh.mkdir()
         env = stub_gh(
@@ -2027,7 +2029,8 @@ class PublishTests(unittest.TestCase):
                 {
                     "args": ["pr", "create"],
                     "stdout": "https://github.com/owner/destination/pull/7\n",
-                }
+                },
+                {"args": ["pr", "list"], "stdout": open_pull_request},
             ],
         )
         result = run_with("publish", "--destination", *map(str, destinations), env=env)
@@ -2066,6 +2069,87 @@ class PublishTests(unittest.TestCase):
                         f"{destination}.pr-body.md",
                     ]
                 ],
+            )
+
+    def test_a_branch_an_earlier_run_published_keeps_its_pull_request(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, origin = self.ready(directory)
+            destination = fixture.destination
+            branch = f"repo-builder/{fixture.target[:12]}"
+            git("push", "-q", "origin", branch, cwd=destination)
+            earlier = git_output("rev-parse", branch, cwd=origin)
+            git(
+                "commit",
+                "-q",
+                "--amend",
+                "--no-edit",
+                "--no-verify",
+                "--date=2001-01-01T00:00:00",
+                cwd=destination,
+            )
+            self.assertNotEqual(
+                git_output("rev-parse", "HEAD", cwd=destination), earlier
+            )
+
+            [entry] = self.publish(
+                directory,
+                destination,
+                open_pull_request="https://github.com/owner/destination/pull/5\n",
+            )
+
+            self.assertEqual(entry["status"], "published")
+            self.assertEqual(
+                entry["detail"], "https://github.com/owner/destination/pull/5"
+            )
+            self.assertEqual(git_output("rev-parse", branch, cwd=origin), earlier)
+            self.assertEqual(
+                [call[:2] for call in gh_calls(str(Path(directory) / "gh"))],
+                [["pr", "list"]],
+            )
+
+    def test_another_commit_on_origin_with_no_pull_request_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, origin = self.ready(directory)
+            destination = fixture.destination
+            branch = f"repo-builder/{fixture.target[:12]}"
+            git("push", "-q", "origin", branch, cwd=destination)
+            earlier = git_output("rev-parse", branch, cwd=origin)
+            git(
+                "commit",
+                "-q",
+                "--amend",
+                "--no-edit",
+                "--no-verify",
+                "--date=2001-01-01T00:00:00",
+                cwd=destination,
+            )
+
+            [entry] = self.publish(directory, destination)
+
+            self.assertEqual(entry["status"], "refused")
+            self.assertIn("no open pull request", entry["detail"])
+            self.assertEqual(git_output("rev-parse", branch, cwd=origin), earlier)
+            self.assertEqual(
+                [call[:2] for call in gh_calls(str(Path(directory) / "gh"))],
+                [["pr", "list"]],
+            )
+
+    def test_a_pushed_branch_with_no_pull_request_gets_one(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, _ = self.ready(directory)
+            destination = fixture.destination
+            branch = f"repo-builder/{fixture.target[:12]}"
+            git("push", "-q", "origin", branch, cwd=destination)
+
+            [entry] = self.publish(directory, destination)
+
+            self.assertEqual(entry["status"], "published")
+            self.assertEqual(
+                entry["detail"], "https://github.com/owner/destination/pull/7"
+            )
+            self.assertEqual(
+                [call[:2] for call in gh_calls(str(Path(directory) / "gh"))],
+                [["pr", "list"], ["pr", "create"]],
             )
 
     def test_a_destination_off_a_repo_builder_branch_is_refused(self) -> None:
@@ -2770,6 +2854,434 @@ class EligibleTests(unittest.TestCase):
 
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("rate limit", result.stderr)
+
+
+SCHEDULE = "template-update"
+ISSUE_TITLE = "Template update needs a hand"
+DRIFT_ROW = (
+    "auto-merge         FAIL             allow_auto_merge is true on "
+    "owner/destination; turn it off with: "
+    "gh api -X PATCH repos/owner/destination -F allow_auto_merge=false"
+)
+ROOT = Path(__file__).parents[5]
+
+
+def scheduled_run(fixture: Fixture, **env: str) -> dict[str, Any]:
+    """`run --schedule` over the fixture's destination, as the weekly job runs it."""
+    result = run_with(
+        "run",
+        "--template-repo",
+        str(fixture.template),
+        "--target",
+        fixture.target,
+        "--destination",
+        str(fixture.destination),
+        "--generated-by",
+        "claude-test",
+        "--schedule",
+        SCHEDULE,
+        env={**RUN_ENV, **env},
+    )
+    assert result.returncode == 0, result.stderr
+    [entry] = json.loads(result.stdout)["destinations"]
+    return entry
+
+
+def with_origin(directory: str, repository: Path) -> Path:
+    """Point `repository` at a bare origin holding its `main`."""
+    origin = Path(directory) / f"{repository.name}-origin.git"
+    git("init", "-q", "--bare", "-b", "main", str(origin))
+    remotes = git_output("remote", cwd=repository).split()
+    verb = ["set-url"] if "origin" in remotes else ["add"]
+    git("remote", *verb, "origin", str(origin), cwd=repository)
+    git("push", "-q", "origin", "main", cwd=repository)
+    git("remote", "set-head", "origin", "main", cwd=repository)
+    return origin
+
+
+class ScheduledRunTests(unittest.TestCase):
+    """What `run --schedule` adds for a run nobody is watching."""
+
+    def test_the_body_names_the_schedule_and_the_review_still_to_come(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = run_fixture(directory)
+
+            entry = scheduled_run(fixture)
+
+            self.assertEqual(entry["status"], "ready")
+            body = Path(f"{fixture.destination}.pr-body.md").read_text()
+            self.assertIn(f"Opened by the scheduled run `{SCHEDULE}`.", body)
+            self.assertNotIn("Code review skipped", body)
+            self.assertNotIn("[[FILL:", body)
+
+    def test_an_attended_run_keeps_its_body(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = run_fixture(directory)
+
+            run_command(fixture)
+
+            body = Path(f"{fixture.destination}.pr-body.md").read_text()
+            self.assertNotIn("scheduled run", body)
+            self.assertIn("Code review skipped", body)
+
+    def test_each_destination_keeps_a_record_of_how_its_run_ended(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = run_fixture(directory)
+            write(fixture.destination, "scripts/copy", "edited\n")
+            git("commit", "-q", "-am", "destination edit", cwd=fixture.destination)
+
+            entry = scheduled_run(fixture)
+
+            record = json.loads(Path(f"{fixture.destination}.run.json").read_text())
+            self.assertEqual(record["status"], "reconcile")
+            self.assertEqual(record["detail"], entry["detail"])
+            self.assertEqual(record["target"], fixture.target)
+            self.assertEqual(record["schedule"], SCHEDULE)
+
+    def test_an_attended_run_records_no_schedule(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = run_fixture(directory)
+
+            run_command(fixture)
+
+            record = json.loads(Path(f"{fixture.destination}.run.json").read_text())
+            self.assertEqual(record["status"], "ready")
+            self.assertIsNone(record["schedule"])
+
+
+class IssueTests(unittest.TestCase):
+    """One issue per destination a scheduled run could not finish."""
+
+    def issue(
+        self,
+        directory: str,
+        fixture: Fixture,
+        open_issues: list[dict[str, Any]] | None = None,
+    ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+        gh = Path(directory) / "gh-issue"
+        gh.mkdir()
+        env = stub_gh(
+            str(gh),
+            [
+                {"args": ["issue", "list"], "stdout": json.dumps(open_issues or [])},
+                {
+                    "args": ["issue", "create"],
+                    "stdout": "https://github.com/owner/destination/issues/9\n",
+                },
+                {"args": ["issue", "edit"]},
+                {"args": ["issue", "close"]},
+            ],
+        )
+        result = run_with("issue", "--destination", str(fixture.destination), env=env)
+        return result, gh_calls(str(gh))
+
+    def entry(self, result: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = json.loads(result.stdout)
+        self.assertEqual(output["operation"], "update-issue")
+        [entry] = output["destinations"]
+        return entry
+
+    def stopped(self, directory: str, **options: Any) -> Fixture:
+        fixture = run_fixture(directory, **options)
+        write(fixture.destination, "scripts/copy", "edited\n")
+        git("commit", "-q", "-am", "destination edit", cwd=fixture.destination)
+        self.assertEqual(scheduled_run(fixture)["status"], "reconcile")
+        return fixture
+
+    def published(self, directory: str, **env: str) -> Fixture:
+        fixture = run_fixture(directory)
+        self.assertEqual(scheduled_run(fixture, **env)["status"], "ready")
+        with_origin(directory, fixture.destination)
+        gh = Path(directory) / "gh-publish"
+        gh.mkdir()
+        opened = stub_gh(
+            str(gh),
+            [
+                {
+                    "args": ["pr", "create"],
+                    "stdout": "https://github.com/owner/destination/pull/7\n",
+                }
+            ],
+        )
+        result = run_with(
+            "publish", "--destination", str(fixture.destination), env=opened
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return fixture
+
+    def body_of(self, call: list[str]) -> str:
+        return call[call.index("--body") + 1]
+
+    def test_a_stopped_destination_gets_one_issue_and_no_pull_request(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.stopped(directory)
+
+            result, calls = self.issue(directory, fixture)
+
+            entry = self.entry(result)
+            self.assertEqual(entry["status"], "opened")
+            self.assertEqual(
+                entry["detail"], "https://github.com/owner/destination/issues/9"
+            )
+            self.assertEqual(
+                [call[:2] for call in calls],
+                [["issue", "list"]] * 1 + [["issue", "create"]],
+            )
+            create = calls[1]
+            self.assertEqual(create[create.index("--title") + 1], ISSUE_TITLE)
+            self.assertEqual(create[create.index("--label") + 1], "needs-triage")
+            body = self.body_of(create)
+            self.assertIn("`reconcile`", body)
+            self.assertIn("scripts/copy", body)
+            self.assertIn(fixture.target[:12], body)
+            self.assertIn(f"scheduled run `{SCHEDULE}`", body)
+            self.assertIn("No pull request was opened", body)
+            record = json.loads(Path(f"{fixture.destination}.issue.json").read_text())
+            self.assertEqual(record["status"], "opened")
+
+    def test_a_repeat_run_rewrites_the_open_issue(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.stopped(directory)
+            listed = [
+                {"number": 3, "title": f"{ISSUE_TITLE} again"},
+                {"number": 4, "title": ISSUE_TITLE},
+            ]
+
+            result, calls = self.issue(directory, fixture, listed)
+
+            self.assertEqual(self.entry(result)["status"], "rewritten")
+            self.assertEqual([call[:3] for call in calls[1:]], [["issue", "edit", "4"]])
+            self.assertIn("`reconcile`", self.body_of(calls[1]))
+
+    def test_the_issue_takes_the_destinations_own_triage_label(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.stopped(
+                directory, features={"triage_labels": {"needs-triage": "triage"}}
+            )
+
+            result, calls = self.issue(directory, fixture)
+
+            self.assertEqual(self.entry(result)["status"], "opened")
+            self.assertEqual(calls[1][calls[1].index("--label") + 1], "triage")
+
+    def test_drift_beside_a_published_pull_request_is_listed_with_its_command(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.published(
+                directory, SETTINGS_OUTPUT=DRIFT_ROW, SETTINGS_STATUS="1"
+            )
+
+            result, calls = self.issue(directory, fixture)
+
+            self.assertEqual(self.entry(result)["status"], "opened")
+            body = self.body_of(calls[1])
+            self.assertIn(
+                "gh api -X PATCH repos/owner/destination -F allow_auto_merge=false",
+                body,
+            )
+            self.assertIn("https://github.com/owner/destination/pull/7", body)
+            self.assertNotIn("No pull request was opened", body)
+
+    def test_a_published_destination_with_no_drift_closes_its_issue(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.published(directory)
+
+            result, calls = self.issue(
+                directory, fixture, [{"number": 4, "title": ISSUE_TITLE}]
+            )
+
+            self.assertEqual(self.entry(result)["status"], "closed")
+            self.assertEqual(
+                [call[:3] for call in calls[1:]], [["issue", "close", "4"]]
+            )
+
+    def test_a_published_destination_with_no_issue_writes_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.published(directory)
+
+            result, calls = self.issue(directory, fixture)
+
+            self.assertEqual(self.entry(result)["status"], "none")
+            self.assertEqual([call[:2] for call in calls], [["issue", "list"]])
+
+    def test_a_ready_destination_never_published_gets_the_issue(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = run_fixture(directory)
+            self.assertEqual(scheduled_run(fixture)["status"], "ready")
+
+            result, calls = self.issue(directory, fixture)
+
+            self.assertEqual(self.entry(result)["status"], "opened")
+            self.assertIn("No pull request was opened", self.body_of(calls[1]))
+
+    def test_it_sends_only_issue_calls_so_no_hosted_setting_is_written(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.published(
+                directory, SETTINGS_OUTPUT=DRIFT_ROW, SETTINGS_STATUS="1"
+            )
+
+            _, calls = self.issue(directory, fixture)
+
+            self.assertEqual({call[0] for call in calls}, {"issue"})
+
+    def test_a_destination_with_no_run_record_fails_naming_it(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = run_fixture(directory)
+
+            result, calls = self.issue(directory, fixture)
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(f"{fixture.destination}.run.json", result.stderr)
+            self.assertEqual(calls, [])
+
+    def test_an_issue_that_cannot_be_written_is_reported_as_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.stopped(directory)
+            gh = Path(directory) / "gh-down"
+            gh.mkdir()
+            env = stub_gh(
+                str(gh),
+                [{"args": ["issue", "list"], "status": 1, "stderr": "HTTP 502"}],
+            )
+
+            result = run_with(
+                "issue", "--destination", str(fixture.destination), env=env
+            )
+
+            entry = self.entry(result)
+            self.assertEqual(entry["status"], "failed")
+            self.assertIn("HTTP 502", entry["detail"])
+
+
+class DueTests(unittest.TestCase):
+    """The weekly job's precheck: has template `main` moved since the last run."""
+
+    def template(self, directory: str) -> Fixture:
+        fixture = Fixture(directory, {"a": OLD}, {"a": NEW})
+        with_origin(directory, fixture.template)
+        return fixture
+
+    def due(self, template: Path) -> subprocess.CompletedProcess[str]:
+        return run_with("due", "--template-repo", str(template))
+
+    def mark(self, template: Path, target: str) -> None:
+        result = run_with("mark", "--template-repo", str(template), "--target", target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_template_never_run_is_due(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.template(directory)
+
+            result = self.due(fixture.template)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            output = json.loads(result.stdout)
+            self.assertTrue(output["due"])
+            self.assertEqual(output["target"], fixture.target)
+
+    def test_main_unchanged_since_the_last_run_exits_one(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.template(directory)
+            self.mark(fixture.template, "origin/main")
+
+            result = self.due(fixture.template)
+
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertFalse(json.loads(result.stdout)["due"])
+
+    def test_main_moved_on_origin_since_the_last_run_is_due_again(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.template(directory)
+            self.mark(fixture.template, "origin/main")
+            other = Path(directory) / "other"
+            git("clone", "-q", str(Path(directory) / "template-origin.git"), str(other))
+            write(other, "later.txt", "later\n")
+            git("add", "-A", cwd=other)
+            git("commit", "-q", "-m", "later", cwd=other)
+            git("push", "-q", "origin", "main", cwd=other)
+
+            result = self.due(fixture.template)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                json.loads(result.stdout)["target"],
+                git_output("rev-parse", "HEAD", cwd=other),
+            )
+
+    def test_a_mark_made_in_a_run_worktree_is_read_from_the_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.template(directory)
+            worktree = Path(directory) / "run"
+            git(
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "run",
+                str(worktree),
+                "origin/main",
+                cwd=fixture.template,
+            )
+            self.mark(worktree, "origin/main")
+
+            self.assertEqual(self.due(fixture.template).returncode, 1)
+
+    def test_an_origin_that_cannot_be_read_exits_two(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.template(directory)
+            self.mark(fixture.template, "origin/main")
+            shutil.rmtree(Path(directory) / "template-origin.git")
+
+            result = self.due(fixture.template)
+
+            self.assertEqual(result.returncode, 2)
+
+
+class ScheduleJobTests(unittest.TestCase):
+    """The weekly job this template alone declares for the batch update."""
+
+    def job(self) -> dict[str, str]:
+        jobs = json.loads((ROOT / "schedules.json").read_text())["jobs"]
+        [job] = [job for job in jobs if job["name"] == SCHEDULE]
+        return job
+
+    def test_the_precheck_skips_only_when_main_has_not_moved(self) -> None:
+        self.assertEqual(
+            self.job()["precheck"],
+            "timeout 45 python3 apps/repo-builder/src/scripts/update.py due "
+            "--template-repo . >/dev/null; [ $? -ne 1 ]",
+        )
+
+    def test_the_prompt_bounds_what_the_run_may_do(self) -> None:
+        prompt = self.job()["prompt"]
+        for phrase in (
+            f"scheduled run `{SCHEDULE}`",
+            "/repo-builder",
+            "references/update.md",
+            "Unattended",
+            "Merge nothing",
+            "Change no hosted setting",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, prompt)
+
+    def test_the_job_runs_weekly(self) -> None:
+        self.assertRegex(self.job()["trigger"], r"^FREQ=WEEKLY;BYDAY=[A-Z]{2};")
+
+    def test_generated_repositories_do_not_get_the_job(self) -> None:
+        jobs = json.loads((PAYLOAD / "schedules.json").read_text())["jobs"]
+        self.assertNotIn(SCHEDULE, [job["name"] for job in jobs])
+
+    def test_the_flow_keeps_the_attended_gates_and_writes_no_setting(self) -> None:
+        reference = (MODULE_PATH.parents[1] / "references/update.md").read_text()
+        unattended = reference[reference.index("## Unattended") :]
+        self.assertIn(
+            "Present the remote gate", reference[: reference.index("## Unattended")]
+        )
+        self.assertIn("writes no hosted setting", unattended)
+        self.assertIn("--schedule", unattended)
 
 
 if __name__ == "__main__":

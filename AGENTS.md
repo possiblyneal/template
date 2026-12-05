@@ -27,6 +27,8 @@ Choose the tree by who needs the change:
 - **Generated repositories:** Edit `apps/github-repository-template/src/base-repo/`. Read `apps/github-repository-template/docs/github_repository_structure.md` before changing what ships.
 - **Shared behavior:** Edit both copies. `scripts/payload-parity` checks `.github/` and `scripts/`; see the template app contract for intentional differences.
 
+This checkout's `schedules.json` carries one job the payload's does not: `template-update`, the weekly unattended batch update. `apps/repo-builder/src/references/update.md` (Unattended) owns its flow.
+
 In `.repo-template.json`, keep this file managed so template updates reconcile it. Keep `apps/**` product-owned so updates cannot overwrite the payload.
 
 ## Commands
