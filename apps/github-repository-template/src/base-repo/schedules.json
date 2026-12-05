@@ -11,6 +11,12 @@
       "trigger": "FREQ=WEEKLY;BYDAY=TU;BYHOUR=9;BYMINUTE=0",
       "prompt": "This is the scheduled run `land`. Run `/ship land --scheduled` and report each pull request it merged or left open, with the reason. Merge nothing outside the scheduled scope. Never run `/ship all`.",
       "precheck": "! gh pr list --state open --limit 1000 --json author,headRefName --jq 'any(.[]; .author.login == \"app/dependabot\" or (.headRefName | startswith(\"repo-builder/\"))) | not' | grep -qx true"
+    },
+    {
+      "name": "release",
+      "trigger": "FREQ=WEEKLY;BYDAY=WE;BYHOUR=9;BYMINUTE=0",
+      "prompt": "This is the scheduled run `release`. Run `/ship release --scheduled`. If it opens the release pull request, add the line \"Opened by the scheduled run `release`.\" to that pull request's body with `gh pr edit`. Report the version and the pull request, or why none was opened. Push no tag.",
+      "precheck": "scripts/release due; [ $? -ne 1 ]"
     }
   ]
 }

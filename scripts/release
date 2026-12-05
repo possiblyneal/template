@@ -6,6 +6,7 @@ set -euo pipefail
 # whatever the units produced.
 #
 #   scripts/release prepare   say whether a release is due and at what version
+#   scripts/release due       say whether a release pull request is due to be opened
 #   scripts/release v1.2.3    cut the release for a tag
 #
 # prepare is the step before the tag and reaches neither GitHub nor the tag. A
@@ -13,6 +14,11 @@ set -euo pipefail
 # breaking change: breaking is a major, feat a minor, fix a patch, and the
 # highest wins. Where CHANGELOG.md exists its Unreleased section is retitled as
 # that version, which is the section the release then reads its notes from.
+#
+# due is the release schedule's precheck. It asks the same question of origin's
+# default branch, which it fetches, and changes nothing: 0 when a release is due
+# and no release pull request stands in the way, 1 when there is nothing to
+# open, 2 when it could not tell.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
@@ -24,26 +30,27 @@ source "$repo_root/scripts/libs/unit.sh"
 # shellcheck source=libs/result.sh
 source "$repo_root/scripts/libs/result.sh"
 
-prepare() {
-  if (( $# != 0 )); then
-    echo "Usage: scripts/release prepare" >&2
-    exit 2
-  fi
+# due_version <rev>: what the commits <rev> has since its highest v* tag call
+# for. Sets since, and bump and version, which stay empty when no release is due.
+due_version() {
+  local rev="$1" last major=0 minor=0 patch=0 range="$1"
+  since="the first commit"
+  bump=""
+  version=""
 
   # The highest version, not the nearest tag: a tag that is not a plain
   # v1.2.3, a release candidate included, is not a release to count from.
-  local last="" since="the first commit" range=HEAD major=0 minor=0 patch=0
-  last="$(git tag --merged HEAD --list 'v*' --sort=-v:refname |
+  last="$(git tag --merged "$rev" --list 'v*' --sort=-v:refname |
     grep -E -m1 '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)"
   if [[ -n "$last" ]]; then
     since="$last"
-    range="$last..HEAD"
+    range="$last..$rev"
     IFS=. read -r major minor patch <<<"${last#v}"
   fi
 
   # A type is read from the start of a subject, so a merge record that quotes
   # one is not that type. The footer is the other place a commit says breaking.
-  local subjects bodies bump=""
+  local subjects bodies
   subjects="$(git log --format=%s "$range")"
   bodies="$(git log --format=%b "$range")"
   if grep -qE '^[a-z]+(\([^)]*\))?!: ' <<<"$subjects" ||
@@ -54,8 +61,7 @@ prepare() {
   elif grep -qE '^fix(\([^)]*\))?: ' <<<"$subjects"; then
     bump="patch"
   else
-    echo "No release due: no feat, fix or breaking commit since $since."
-    return
+    return 0
   fi
 
   case "$bump" in
@@ -63,7 +69,20 @@ prepare() {
     minor) minor=$((minor + 1)) patch=0 ;;
     patch) patch=$((patch + 1)) ;;
   esac
-  local version="$major.$minor.$patch"
+  version="$major.$minor.$patch"
+}
+
+prepare() {
+  if (( $# != 0 )); then
+    echo "Usage: scripts/release prepare" >&2
+    exit 2
+  fi
+
+  due_version HEAD
+  if [[ -z "$bump" ]]; then
+    echo "No release due: no feat, fix or breaking commit since $since."
+    return
+  fi
 
   if [[ -f CHANGELOG.md ]]; then
     retitle_unreleased "$version"
@@ -117,11 +136,66 @@ retitle_unreleased() {
   echo "Retitled the Unreleased section of CHANGELOG.md as ## [$version]."
 }
 
-if [[ "${1:-}" == prepare ]]; then
-  shift
-  prepare "$@"
-  exit 0
-fi
+# Whether the release schedule has a pull request to open. A release already
+# landed and not yet tagged, or one whose pull request is open, waits for the
+# Operator, and a repository with no changelog has no file for a pull request
+# to carry. A failed fetch or gh is not an answer: 2, never 1.
+due() {
+  if (( $# != 0 )); then
+    echo "Usage: scripts/release due" >&2
+    exit 2
+  fi
+
+  local ref branch=main landed open
+  if ref="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)"; then
+    branch="${ref#origin/}"
+  fi
+  if ! GIT_TERMINAL_PROMPT=0 git fetch --quiet --tags origin \
+    "+refs/heads/$branch:refs/remotes/origin/$branch" >/dev/null 2>&1; then
+    echo "Cannot tell: fetching $branch and its tags from origin failed." >&2
+    exit 2
+  fi
+
+  due_version "origin/$branch"
+  if [[ -z "$bump" ]]; then
+    echo "No release due: no feat, fix or breaking commit since $since."
+    exit 1
+  fi
+  if ! git cat-file -e "origin/$branch:CHANGELOG.md" 2>/dev/null; then
+    echo "No release pull request to open: v$version is due and $branch keeps no CHANGELOG.md."
+    exit 1
+  fi
+  landed="$(git show "origin/$branch:CHANGELOG.md" |
+    sed -nE 's/^## \[([0-9]+\.[0-9]+\.[0-9]+)\].*/\1/p' | sed -n 1p)"
+  if [[ -n "$landed" ]] && ! git rev-parse -q --verify "refs/tags/v$landed" >/dev/null; then
+    echo "No release pull request to open: v$landed has landed and waits for its tag."
+    exit 1
+  fi
+  if ! open="$(gh pr list --state open --limit 1000 --json headRefName \
+    --jq '[.[] | select(.headRefName | startswith("release/v"))] | length' 2>/dev/null)" ||
+    [[ ! "$open" =~ ^[0-9]+$ ]]; then
+    echo "Cannot tell: gh could not list the open pull requests." >&2
+    exit 2
+  fi
+  if (( open > 0 )); then
+    echo "No release pull request to open: one is already open."
+    exit 1
+  fi
+  echo "Release due: v$version ($bump, since $since)."
+}
+
+case "${1:-}" in
+  prepare)
+    shift
+    prepare "$@"
+    exit 0
+    ;;
+  due)
+    shift
+    due "$@"
+    exit 0
+    ;;
+esac
 
 # An explicit argument wins over GITHUB_REF_NAME so a workflow_dispatch run,
 # where the ref is a branch rather than the tag being released, can pass the
