@@ -148,7 +148,7 @@ check_required jq
 
 # The land and release schedules bound their prechecks with timeout, so a hung
 # check starts the run instead of being skipped by Orca. Without it both
-# prechecks fail every week and every run starts with nothing to do.
+# prechecks exit 0 every week, so every run starts with nothing to do.
 check_required timeout
 
 if tally; then

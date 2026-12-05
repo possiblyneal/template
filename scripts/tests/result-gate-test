@@ -86,7 +86,7 @@ assert_unavailable $? 'format-write +unavailable +node' "$out"
 # line is the one that cannot pass.
 fixture "doctor fails on a missing toolchain"
 bare_package "$work"
-out="$(cd "$work" && PATH="$(minimal_path bash git dirname basename find sort sed awk grep gh jq)" scripts/doctor 2>&1)"
+out="$(cd "$work" && PATH="$(minimal_path bash git dirname basename find sort sed awk grep gh jq timeout)" scripts/doctor 2>&1)"
 assert_unavailable $? 'toolchain +unavailable +node' "$out"
 
 # The land and release schedules' prechecks run under timeout, so a host
