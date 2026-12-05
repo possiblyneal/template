@@ -112,12 +112,13 @@ SUITE
 if [[ -n "$out" && ! -e "$out" ]]; then pass; else fail "left behind: '$out'"; fi
 
 # Every pre-commit command writes to its store's database first, so suites
-# that share one store fail each other's commands under load.
+# that share one store fail each other's commands under load. Read from a
+# child process, as pre-commit would: an unexported store passes an echo.
 scratch_repo
 current="each scratch repository has its own pre-commit store"
 suite <<'SUITE'
 scratch_repo
-echo "$work $PRE_COMMIT_HOME"
+echo "$work $(printenv PRE_COMMIT_HOME)"
 SUITE
 read -r fixture_dir store <<< "$out"
 if [[ -n "$fixture_dir" && "$store" == "$fixture_dir"/* ]]; then
