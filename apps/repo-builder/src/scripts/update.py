@@ -1261,6 +1261,38 @@ def publish_destination(destination: Path) -> dict[str, str]:
     ).removeprefix("origin/")
     if git_output(destination, "rev-list", "--count", f"origin/{base}..HEAD") == "0":
         return {"status": "refused", "detail": f"nothing ahead of origin/{base}"}
+    # An earlier run at this target may have published the branch already: its
+    # pull request stands, and a second commit of the same update is not pushed
+    # over it.
+    on_origin = run_git(
+        destination,
+        "ls-remote",
+        "--exit-code",
+        "origin",
+        f"refs/heads/{branch}",
+        check=False,
+    )
+    if on_origin.returncode == 0:
+        listed = execute(
+            destination,
+            "gh",
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--state",
+            "open",
+            "--json",
+            "url",
+            "--jq",
+            ".[].url",
+        )
+        if listed.returncode != 0:
+            return {"status": "failed", "detail": tail(listed.stderr)}
+        if listed.stdout.strip():
+            return {"status": "published", "detail": listed.stdout.split()[0]}
+    elif on_origin.returncode != 2:
+        return {"status": "failed", "detail": tail(on_origin.stderr)}
     run_git(destination, "push", "-q", "-u", "origin", branch)
     created = execute(
         destination,
@@ -1344,8 +1376,10 @@ def issue_body(run: dict[str, Any], published: dict[str, Any] | None) -> str:
             "",
             (
                 "Run `/repo-builder` on this repository to finish the update by hand. "
-                "The next scheduled run rewrites this issue, and closes it once the "
-                "update's pull request is open and no setting has drifted."
+                "The next scheduled run that updates this repository rewrites this "
+                "issue, and closes it once the update's pull request is open and no "
+                "setting has drifted. A repository already on the template's commit "
+                "is not visited, so close this issue by hand once it is dealt with."
             ),
             "",
         ]

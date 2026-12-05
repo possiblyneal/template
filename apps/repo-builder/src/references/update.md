@@ -146,11 +146,11 @@ The parent's Final report is the reply to the operator, which condenses `report.
 
 A scheduled run, the `template-update` job in this template's `schedules.json`, runs Several destinations with nobody present. Its prompt names the schedule, and that invocation authorizes exactly these remote actions: a push and a pull request per `ready` destination, the review sign-off on each, and one issue per destination. It authorizes no settings write and no merge. Run started by a person, every gate above stands as written: this section applies only to a run whose prompt names the schedule.
 
-1. Fetch `origin` and take its default branch's tip as the target. List and clone as above with `--owner` the owner `gh repo view --json owner --jq .owner.login` prints and `--clone tmp/update/<first 12 of target>`, so a clone an earlier target left behind is never reused.
+1. Fetch `origin` and take its default branch's tip as the target. List and clone as above with `--owner` the owner `gh repo view --json owner --jq .owner.login` prints and `--clone tmp/update/<first 12 of target>-<UTC date and time>`, a directory that does not exist yet: `eligible` clones only into a missing directory and names only what it cloned, so a directory an earlier run left would hand this run no destination.
 2. Run them as step 2 above, adding `--schedule <job name>`. Each body then says `Opened by the scheduled run` and names it, its Not verified section says the review was still to come, and each destination's entry is also written to `<destination>.run.json` with the `target` and the `schedule`.
-3. Publish every `ready` destination with `update.py publish`, with no gate to present. Leave every other status as it stopped: spawn no subagent for it and reconcile nothing by hand.
+3. Publish every `ready` destination with `update.py publish`, with no gate to present. A destination whose branch an earlier run at this target already published keeps that pull request: `publish` records it and pushes nothing over it. Leave every other status as it stopped: spawn no subagent for it and reconcile nothing by hand.
 4. Review each published pull request from its clone with `/ship review <number> basic --only`, which reads the `authored` surface and signs the pull request off with the `code-reviewed` label and its `Reviewed-Head:` comment. This is the one place a pull request this skill opens is reviewed: the destination's `land` schedule merges a template update only when it is signed off. Stop after the review; a pull request the review does not sign off stays open and is reported.
-5. Verify the published pull requests as step 4 above.
+5. Verify the published pull requests as step 4 above. Leave a branch that fell behind its default branch as it is: updating it moves the head the sign-off names, and `land` checks the merge result of a head that is behind.
 6. Bring each cloned destination's issue in line with its run:
 
    ```bash
@@ -158,8 +158,8 @@ A scheduled run, the `template-update` job in this template's `schedules.json`, 
      --destination <destination> [<destination> ...]
    ```
 
-   A destination with no `published` record, or whose `drift` is not empty, gets one open issue titled `Template update needs a hand`, labelled with its `needs-triage` role's label: the run's status and detail when no pull request was opened, the pull request when one was, and each drifted setting's row, which carries its `gh api` command. A repeat run rewrites the open issue with that title, and closes it once the destination is published with no drift. The command sends only `gh issue` calls and writes no hosted setting. Each entry is `{destination, status, detail}`, `status` one of `opened`, `rewritten`, `closed`, `none` or `failed`, recorded in `<destination>.issue.json`.
-7. Once no entry of step 6 is `failed`, record the target so the job's precheck skips until the default branch moves again:
+   A destination with no `published` record, or whose `drift` is not empty, gets one open issue titled `Template update needs a hand`, labelled with its `needs-triage` role's label: the run's status and detail when no pull request was opened, the pull request when one was, and each drifted setting's row, which carries its `gh api` command. A repeat run rewrites the open issue with that title, and closes it once the destination is published with no drift. Only a destination this run cloned is visited: one already on the target is not, so its issue stays open until a person closes it or a later target reaches it. The command sends only `gh issue` calls and writes no hosted setting. Each entry is `{destination, status, detail}`, `status` one of `opened`, `rewritten`, `closed`, `none` or `failed`, recorded in `<destination>.issue.json`.
+7. Once no entry of steps 2, 3 or 6 is `failed`, record the target so the job's precheck skips until the default branch moves again:
 
    ```bash
    python3 <template-repo>/apps/repo-builder/src/scripts/update.py mark \
@@ -167,5 +167,5 @@ A scheduled run, the `template-update` job in this template's `schedules.json`, 
      --target <target>
    ```
 
-   The precheck is `update.py due --template-repo .`, which reads the default branch's tip from `origin` and exits 1 when it is the marked commit, 0 when it is not, and 2 when `origin` cannot be read. A run that stops before this step leaves the mark where it was, so the next week's run starts again.
+   The precheck is `update.py due --template-repo .`, which reads the default branch's tip from `origin` and exits 1 when it is the marked commit, 0 when it is not, and 2 when `origin` cannot be read. A run that stops before this step, or that has a `failed` entry, leaves the mark where it was, so the next week's run starts again.
 8. Reply with one line per destination: its pull request and whether it was signed off, or its issue, then each `failed` entry with its detail. Skip `update.py report`, whose records a stopped destination does not have.

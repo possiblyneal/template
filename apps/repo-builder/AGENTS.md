@@ -136,7 +136,7 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
     verified section says the review was still to come, where an attended body says the review was skipped.
   - `publish` — pushes each destination's branch and opens its pull request with `<destination>.pr-body.md`, refusing one off a `repo-builder/` branch, with nothing ahead of the origin default
     branch, or whose body holds a `[[FILL:` slot. It is separate from `run` so the remote gate stays the parent's, and records each result as `<destination>.publish.json`; a destination whose record
-    already says `published` keeps it and is not pushed again. A published destination then has `scripts/schedules apply` run in it, a host write under no remote gate, and its rows kept in the
+    already says `published` keeps it and is not pushed again. A branch already on origin with an open pull request is recorded as `published` with that pull request and is not pushed over. A published destination then has `scripts/schedules apply` run in it, a host write under no remote gate, and its rows kept in the
     record as `schedules`; a host without Orca or a missing command is a row there and never fails the publish.
   - `verify` — reads each published pull request back, as step 9 of `references/update.md` describes. It waits on `gh pr checks`, and records `{destination, status, pull_request, base, head, files,
     template_commit, checks}` in `<destination>.verify.json`, with `not-published` for a destination whose `.publish.json` is missing or not `published`.
@@ -146,7 +146,7 @@ The skill is a product under `apps/`; the tracked `.claude/skills/repo-builder` 
     `gh issue` calls, reports `{destination, status, detail}` with `opened`, `rewritten`, `closed`, `none` or `failed`, and records each in `<destination>.issue.json`.
   - `due --template-repo` — the `template-update` job's precheck. It reads the default branch's tip from `origin` with `git ls-remote`, compares it with the ref `refs/repo-builder/batch-update`,
     and exits 1 when they match, 0 when they differ or the ref is absent, and 2 when `origin` cannot be read. It writes nothing.
-  - `mark --template-repo --target` — sets that ref to the target, which every worktree of the checkout shares, once a scheduled run has handled every destination.
+  - `mark --template-repo --target` — sets that ref to the target, which every worktree of the checkout shares, once a scheduled run has finished with no `failed` entry.
   - `report` — renders the Final report for several destinations from the six records beside each clone (`.apply.json`, `.proof.json`, `.check.txt`, `.settings.txt`, `.publish.json`, `.verify.json`;
     a missing one fails naming it) into `<first destination's parent>/report.md`, aggregating reconciliation and the authored surface by path with the destinations each applies to, and returns
     `{operation, path, slots}`.

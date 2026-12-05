@@ -2018,7 +2018,9 @@ class PublishTests(unittest.TestCase):
         git("remote", "set-head", "origin", "main", cwd=destination)
         return fixture, origin
 
-    def publish(self, directory: str, *destinations: Path) -> list[dict[str, Any]]:
+    def publish(
+        self, directory: str, *destinations: Path, open_pull_request: str = ""
+    ) -> list[dict[str, Any]]:
         gh = Path(directory) / "gh"
         gh.mkdir()
         env = stub_gh(
@@ -2027,7 +2029,8 @@ class PublishTests(unittest.TestCase):
                 {
                     "args": ["pr", "create"],
                     "stdout": "https://github.com/owner/destination/pull/7\n",
-                }
+                },
+                {"args": ["pr", "list"], "stdout": open_pull_request},
             ],
         )
         result = run_with("publish", "--destination", *map(str, destinations), env=env)
@@ -2066,6 +2069,60 @@ class PublishTests(unittest.TestCase):
                         f"{destination}.pr-body.md",
                     ]
                 ],
+            )
+
+    def test_a_branch_an_earlier_run_published_keeps_its_pull_request(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, origin = self.ready(directory)
+            destination = fixture.destination
+            branch = f"repo-builder/{fixture.target[:12]}"
+            git("push", "-q", "origin", branch, cwd=destination)
+            earlier = git_output("rev-parse", branch, cwd=origin)
+            git(
+                "commit",
+                "-q",
+                "--amend",
+                "--no-edit",
+                "--no-verify",
+                "--date=2001-01-01T00:00:00",
+                cwd=destination,
+            )
+            self.assertNotEqual(
+                git_output("rev-parse", "HEAD", cwd=destination), earlier
+            )
+
+            [entry] = self.publish(
+                directory,
+                destination,
+                open_pull_request="https://github.com/owner/destination/pull/5\n",
+            )
+
+            self.assertEqual(entry["status"], "published")
+            self.assertEqual(
+                entry["detail"], "https://github.com/owner/destination/pull/5"
+            )
+            self.assertEqual(git_output("rev-parse", branch, cwd=origin), earlier)
+            self.assertEqual(
+                [call[:2] for call in gh_calls(str(Path(directory) / "gh"))],
+                [["pr", "list"]],
+            )
+
+    def test_a_pushed_branch_with_no_pull_request_gets_one(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, _ = self.ready(directory)
+            destination = fixture.destination
+            branch = f"repo-builder/{fixture.target[:12]}"
+            git("push", "-q", "origin", branch, cwd=destination)
+
+            [entry] = self.publish(directory, destination)
+
+            self.assertEqual(entry["status"], "published")
+            self.assertEqual(
+                entry["detail"], "https://github.com/owner/destination/pull/7"
+            )
+            self.assertEqual(
+                [call[:2] for call in gh_calls(str(Path(directory) / "gh"))],
+                [["pr", "list"], ["pr", "create"]],
             )
 
     def test_a_destination_off_a_repo_builder_branch_is_refused(self) -> None:
