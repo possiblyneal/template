@@ -113,10 +113,13 @@ if [[ -n "$out" && ! -e "$out" ]]; then pass; else fail "left behind: '$out'"; f
 
 # Every pre-commit command writes to its store's database first, so suites
 # that share one store fail each other's commands under load. Read from a
-# child process, as pre-commit would: an unexported store passes an echo.
+# child process, as pre-commit would: an unexported store passes an echo. The
+# caller's own store is unset first, since an inherited export would carry a
+# plain assignment in scratch_repo to the child and hide a missing export.
 scratch_repo
 current="each scratch repository has its own pre-commit store"
 suite <<'SUITE'
+unset PRE_COMMIT_HOME
 scratch_repo
 echo "$work $(printenv PRE_COMMIT_HOME)"
 SUITE
