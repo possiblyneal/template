@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Tests the `land` job schedules.json ships, through what Orca does with it:
+# the precheck is run as a shell command in the repository and its exit status
+# decides whether an agent starts. gh is a stub that answers the open pull
+# requests from a file through the --jq filter the precheck passes. Covers no
+# pull request, a Dependabot one, a template update's branch, one a person
+# wrote, a bot that only resembles Dependabot, a branch name carrying quotes
+# and spaces, and a gh that fails, prints nothing or hangs. Also holds the job's
+# prompt to the scheduled scope and its trigger to the day after Dependabot's.
+set -uo pipefail
+
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=libs/harness.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/libs/harness.sh"
+
+land_job() {
+  jq -r --arg f "$1" '.jobs[] | select(.name == "land") | .[$f]' "$harness_root/schedules.json"
+}
+
+fixture() {
+  scratch_repo
+  current="$1"
+  mkdir "$work/gh"
+  echo '[]' > "$work/gh/prs.json"
+  stub gh <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GH_STATE/calls"
+[[ -e "$GH_STATE/broken" ]] && exit 1
+[[ -e "$GH_STATE/hangs" ]] && sleep 30
+filter=.
+while (( $# > 0 )); do
+  if [[ "$1" == --jq ]]; then filter="$2"; fi
+  shift
+done
+jq -r "$filter" "$GH_STATE/prs.json"
+STUB
+}
+
+open_prs() {
+  echo "$1" > "$work/gh/prs.json"
+}
+
+precheck() {
+  (cd "$work" && GH_STATE="$work/gh" sh -c "$(land_job precheck)" >/dev/null 2>&1)
+}
+
+# starts <0|1>: whether the precheck lets the run start.
+starts() {
+  precheck
+  local status=$?
+  if (( (status == 0) == $1 )); then pass; else fail "precheck exited $status"; fi
+}
+
+echo "land-schedule-test"
+
+fixture "no open pull request starts no run"
+starts 0
+if grep -q -- "pr list --state open" "$work/gh/calls"; then pass; else fail "gh was not asked for the open pull requests: $(cat "$work/gh/calls" 2>/dev/null)"; fi
+
+fixture "a Dependabot pull request starts a run"
+open_prs '[{"author": {"login": "app/dependabot"}, "headRefName": "dependabot/npm/a-1.2.3"}]'
+starts 1
+
+fixture "a template update's branch starts a run"
+open_prs '[{"author": {"login": "someone"}, "headRefName": "repo-builder/o-r"}]'
+starts 1
+
+fixture "a pull request a person wrote starts no run"
+open_prs '[{"author": {"login": "someone"}, "headRefName": "feat/a-thing"}, {"author": {"login": "other"}, "headRefName": "fix/repo-builder/x"}]'
+starts 0
+
+fixture "a login that only resembles Dependabot's starts no run"
+open_prs '[{"author": {"login": "dependabot"}, "headRefName": "dependabot/npm/a"}, {"author": {"login": "app/dependabot-preview"}, "headRefName": "x"}]'
+starts 0
+
+fixture "a branch name carrying quotes and spaces is read whole"
+open_prs '[{"author": {"login": "someone"}, "headRefName": "repo-builder/a \"b\" \\ c"}]'
+starts 1
+
+fixture "one in scope among others starts a run"
+open_prs '[{"author": {"login": "someone"}, "headRefName": "feat/a"}, {"author": {"login": "app/dependabot"}, "headRefName": "dependabot/pip/b"}]'
+starts 1
+
+# A check that could not read is not an idle week: the run starts and reports.
+fixture "a gh that fails starts a run"
+touch "$work/gh/broken"
+starts 1
+
+fixture "a gh that prints nothing starts a run"
+: > "$work/gh/prs.json"
+starts 1
+
+# Orca ends a precheck at its own limit and records the run as skipped, so the
+# precheck ends a gh that hangs first. The bound is cut here so the test does
+# not wait the whole of it.
+fixture "a gh that hangs starts a run"
+touch "$work/gh/hangs"
+bounded="$(land_job precheck)"
+if [[ "$bounded" == "! timeout 45 gh "* ]]; then pass; else fail "precheck is not bounded inside Orca's 60 seconds: $bounded"; fi
+began=$SECONDS
+if (cd "$work" && GH_STATE="$work/gh" sh -c "${bounded/#! timeout 45 /! timeout 2 }" >/dev/null 2>&1); then
+  pass
+else
+  fail "the precheck did not start the run"
+fi
+if (( SECONDS - began < 15 )); then pass; else fail "the precheck waited $((SECONDS - began))s for a gh that hangs"; fi
+
+current="the land job runs the scheduled scope the day after Dependabot"
+prompt="$(land_job prompt)"
+for needle in '/ship land --scheduled' "scheduled run \`land\`" "Never run \`/ship all\`"; do
+  if [[ "$prompt" == *"$needle"* ]]; then pass; else fail "prompt lacks '$needle': $prompt"; fi
+done
+if [[ "$(land_job trigger)" == "FREQ=WEEKLY;BYDAY=TU;"* ]]; then pass; else fail "trigger is: $(land_job trigger)"; fi
+
+report

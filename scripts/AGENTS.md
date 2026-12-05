@@ -12,7 +12,7 @@ Keep scripts in one directory regardless of caller. Read the script or suite hea
 |---|---|
 | Operator | `doctor`, `check`, `fix`, `clean`, `run`, `integration`, `package`, `summarize`, `repo-settings check`, `schedules check`, `schedules apply`, `schedules pause`, `schedules resume`, `release prepare` |
 | `.github/` | `ci`, `ci-tested`, `security`, `release`, `detect`, `changelog-check`, `system-packages`, `script-tests`, `scheduled-run-issue` |
-| Schedules | `repo-settings-issue` (the `repo-settings` job's precheck and prompt in `schedules.json`) |
+| Schedules | `repo-settings-issue` (the `repo-settings` job's precheck and prompt in `schedules.json`), `release due` (the `release` job's precheck). The `land` job's precheck is a `gh pr list` in `schedules.json` itself, held by `tests/land-schedule-test` |
 | Pre-commit | `adr-index`, `structure`, `payload-parity`, `attribute-commit` (with `--check` at `commit-msg`), `changelog-check` and `protect-branch` (`pre-push`), `worktree-cleanup` (`post-checkout`, `post-merge`) |
 | Other hooks | `attribute-commit` (`prepare-commit-msg`), `worktree-cleanup --report` (SessionStart) |
 
@@ -35,7 +35,7 @@ Keep scripts in one directory regardless of caller. Read the script or suite hea
   Capture pipeline output in a variable rather than using a reader that exits early: under `pipefail`, SIGPIPE becomes 141 and can be read as absent.
 - **File mode:** Source `libs/*.sh` and `tests/libs/harness.sh`; omit the shebang and executable bit. Other scripts are executable and extensionless, so pre-commit can identify them by shebang.
 - **Hooks:** `adr-index` and `structure` are hooks, not capabilities. Use `always_run` with no `files:` filter because staged path lists omit deletions.
-- **Hosted state:** Only `repo-settings check` and `ci-tested` (called only by `ci.yml`) inspect hosted GitHub state, and only three commands write it. Two write one issue each and nothing else: `scheduled-run-issue` (called only by `security.yml`, `codeql.yml` and `scorecard.yml`, on scheduled runs), one per workflow, and `repo-settings-issue`, for the settings `repo-settings check` reports as `FAIL`. The tag form of `release` creates the GitHub release and its files; `release prepare` writes only the changelog, locally. No command writes a hosted setting. Other commands may still need network access. `schedules` reads and writes Orca automations on the local host and never GitHub.
+- **Hosted state:** Only `repo-settings check`, `ci-tested` (called only by `ci.yml`) and `release due`, which lists the open pull requests, inspect hosted GitHub state, and only three commands write it. Two write one issue each and nothing else: `scheduled-run-issue` (called only by `security.yml`, `codeql.yml` and `scorecard.yml`, on scheduled runs), one per workflow, and `repo-settings-issue`, for the settings `repo-settings check` reports as `FAIL`. The tag form of `release` creates the GitHub release and its files; `release prepare` writes only the changelog, locally. No command writes a hosted setting. Other commands may still need network access. `schedules` reads and writes Orca automations on the local host and never GitHub.
 
 ## Work Guidance
 

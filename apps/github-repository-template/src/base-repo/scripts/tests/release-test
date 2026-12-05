@@ -561,4 +561,238 @@ out="$(prepare v1.2.3)"
 status=$?
 if (( status == 2 )); then pass; else fail "exit status: wanted 2, got $status: $out"; fi
 
+# scripts/release due, the release schedule's precheck: 0 when a release pull
+# request is due to be opened, 1 when there is nothing to open, 2 when it could
+# not tell. It reads origin's default branch, not the checkout, and gh only for
+# the open pull requests, which the stub answers from a file through the --jq
+# filter the command passes.
+due_fixture() {
+  fixture "$1"
+  stub gh <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_TRACE:?}"
+[[ -e "$GH_TRACE.broken" ]] && exit 1
+[[ -e "$GH_TRACE.hangs" ]] && sleep 30
+filter=.
+while (( $# > 0 )); do
+  if [[ "$1" == --jq ]]; then filter="$2"; fi
+  shift
+done
+jq -r "$filter" "$GH_TRACE.prs"
+STUB
+  echo '[]' > "$work/gh-called.prs"
+  git init -q --bare -b main "$work/origin.git"
+  git -C "$work" remote add origin "$work/origin.git"
+  changelog
+  git -C "$work" add CHANGELOG.md
+  git -C "$work" commit -q -m "feat: first"
+  git -C "$work" branch -M main
+  git -C "$work" tag v1.2.3
+}
+
+publish() {
+  git -C "$work" push -q origin main --tags
+}
+
+due() {
+  (cd "$work" && GH_TRACE="$work/gh-called" scripts/release due "$@" 2>&1)
+}
+
+# due_is <status> <text>: the exit status, and a line of output holding the text.
+due_is() {
+  if (( status != $1 )); then
+    fail "exit status: wanted $1, got $status: $out"
+  elif ! grep -qF -- "$2" <<< "$out"; then
+    fail "due did not print '$2': $out"
+  else
+    pass
+  fi
+}
+
+assert_eq() {
+  if [[ "$1" == "$2" ]]; then pass; else fail "$3: wanted '$2', got '$1'"; fi
+}
+
+due_fixture "a feat on origin with no release pull request open is due"
+commit "feat: a new thing"
+publish
+before="$(git -C "$work" rev-parse HEAD; git -C "$work" diff HEAD; cat "$work/CHANGELOG.md")"
+out="$(due)"
+status=$?
+due_is 0 "Release due: v1.3.0 (minor, since v1.2.3)."
+if [[ "$(git -C "$work" rev-parse HEAD; git -C "$work" diff HEAD; cat "$work/CHANGELOG.md")" == "$before" ]]; then pass; else fail "due changed the checkout"; fi
+
+due_fixture "no feat, fix or breaking commit on origin is nothing to open"
+commit "docs: explain"
+publish
+out="$(due)"
+status=$?
+due_is 1 "No release due: no feat, fix or breaking commit since v1.2.3."
+
+due_fixture "an open release pull request is nothing to open"
+commit "fix: a thing"
+publish
+echo '[{"headRefName": "feat/other"}, {"headRefName": "release/v1.2.4"}]' > "$work/gh-called.prs"
+out="$(due)"
+status=$?
+due_is 1 "already open"
+
+due_fixture "a release pull request for an older version still counts as open"
+commit "fix: a thing"
+commit "feat: a later thing"
+publish
+echo '[{"headRefName": "release/v1.2.4"}]' > "$work/gh-called.prs"
+out="$(due)"
+status=$?
+due_is 1 "already open"
+
+due_fixture "a pull request whose branch only resembles a release is not one"
+commit "fix: a thing"
+publish
+printf '%s\n' '[{"headRefName": "feat/release/v1.2.4"}, {"headRefName": "release/\"v1\\ 2"}]' > "$work/gh-called.prs"
+out="$(due)"
+status=$?
+due_is 0 "Release due: v1.2.4 (patch, since v1.2.3)."
+
+due_fixture "a release that landed and waits for its tag is nothing to open"
+commit "feat: a new thing"
+(cd "$work" && scripts/release prepare >/dev/null 2>&1)
+git -C "$work" commit -qam "chore(release): v1.3.0"
+publish
+out="$(due)"
+status=$?
+due_is 1 "v1.3.0 has landed and waits for its tag"
+
+due_fixture "a repository with no changelog has no release pull request to open"
+git -C "$work" rm -q CHANGELOG.md
+commit "feat: drop the changelog"
+publish
+out="$(due)"
+status=$?
+due_is 1 "keeps no CHANGELOG.md"
+
+due_fixture "origin is read, not a checkout that is behind it"
+commit "feat: landed elsewhere"
+publish
+git -C "$work" reset -q --hard HEAD~1
+git -C "$work" update-ref -d refs/remotes/origin/main
+out="$(due)"
+status=$?
+due_is 0 "Release due: v1.3.0 (minor, since v1.2.3)."
+
+due_fixture "a tag only origin has is counted from"
+commit "feat: a new thing"
+git -C "$work" tag v1.3.0
+publish
+git -C "$work" tag -d v1.3.0 >/dev/null
+commit "docs: after the release"
+git -C "$work" push -q origin main
+out="$(due)"
+status=$?
+due_is 1 "No release due: no feat, fix or breaking commit since v1.3.0."
+
+due_fixture "an origin that cannot be fetched is not an answer"
+commit "feat: a new thing"
+publish
+rm -rf "$work/origin.git"
+out="$(due)"
+status=$?
+due_is 2 "Cannot tell"
+
+due_fixture "a gh that fails is not an answer"
+commit "feat: a new thing"
+publish
+touch "$work/gh-called.broken"
+out="$(due)"
+status=$?
+due_is 2 "Cannot tell"
+
+due_fixture "a gh that prints no count is not an answer"
+commit "feat: a new thing"
+publish
+: > "$work/gh-called.prs"
+out="$(due)"
+status=$?
+due_is 2 "Cannot tell"
+
+due_fixture "a default branch that is not main is read from origin"
+git -C "$work" branch -M trunk
+git -C "$work/origin.git" symbolic-ref HEAD refs/heads/trunk
+commit "feat: a new thing"
+git -C "$work" push -q origin trunk --tags
+out="$(due)"
+status=$?
+due_is 0 "Release due: v1.3.0 (minor, since v1.2.3)."
+
+# /ship release (release.sh in the ship skill) asks origin for the tag, so a
+# tag only this clone has must not make the landed release look tagged: the
+# run would open nothing every week.
+due_fixture "a tag only this clone has does not make a landed release tagged"
+commit "feat: a new thing"
+(cd "$work" && scripts/release prepare >/dev/null 2>&1)
+git -C "$work" commit -qam "chore(release): v1.3.0"
+git -C "$work" tag v1.3.0
+commit "feat: later"
+git -C "$work" push -q origin main refs/tags/v1.2.3
+out="$(due)"
+status=$?
+due_is 1 "v1.3.0 has landed and waits for its tag"
+
+due_fixture "due takes no argument"
+publish
+out="$(due v1.2.3)"
+status=$?
+due_is 2 "Usage: scripts/release due"
+
+# The schedule that runs it. The precheck starts the agent when a release is
+# due and when the check could not tell, so a broken check is reported instead
+# of skipped for ever; the prompt stops the run at the pull request.
+release_job() {
+  jq -r --arg f "$1" '.jobs[] | select(.name == "release") | .[$f]' "$harness_root/schedules.json"
+}
+
+precheck() {
+  (cd "$work" && GH_TRACE="$work/gh-called" sh -c "$(release_job precheck)" >/dev/null 2>&1)
+}
+
+due_fixture "the release schedule starts a run when a release is due"
+commit "feat: a new thing"
+publish
+precheck
+assert_eq "$?" 0 "precheck status"
+
+due_fixture "the release schedule skips the run when nothing is due"
+commit "docs: explain"
+publish
+precheck
+assert_eq "$?" 1 "precheck status"
+
+due_fixture "the release schedule starts a run when the check could not tell"
+commit "feat: a new thing"
+publish
+touch "$work/gh-called.broken"
+precheck
+assert_eq "$?" 0 "precheck status"
+
+# Orca ends a precheck at its own limit and records the run as skipped, so the
+# precheck ends a check that hangs first and starts the run. The bound is cut
+# here so the test does not wait the whole of it.
+due_fixture "the release schedule starts a run when the check hangs"
+commit "feat: a new thing"
+publish
+touch "$work/gh-called.hangs"
+bounded="$(release_job precheck)"
+if [[ "$bounded" == "timeout 45 "* ]]; then pass; else fail "precheck is not bounded inside Orca's 60 seconds: $bounded"; fi
+began=$SECONDS
+(cd "$work" && GH_TRACE="$work/gh-called" sh -c "${bounded/#timeout 45 /timeout 2 }" >/dev/null 2>&1)
+assert_eq "$?" 0 "precheck status"
+if (( SECONDS - began < 15 )); then pass; else fail "the precheck waited $((SECONDS - began))s for a gh that hangs"; fi
+
+current="the release schedule's prompt stops at the pull request"
+prompt="$(release_job prompt)"
+for needle in '/ship release --scheduled' "scheduled run \`release\`" 'Push no tag'; do
+  if [[ "$prompt" == *"$needle"* ]]; then pass; else fail "prompt lacks '$needle': $prompt"; fi
+done
+if [[ "$(release_job trigger)" == FREQ=WEEKLY* ]]; then pass; else fail "trigger is not weekly: $(release_job trigger)"; fi
+
 report
