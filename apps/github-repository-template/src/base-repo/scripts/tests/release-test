@@ -572,6 +572,7 @@ due_fixture() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${GH_TRACE:?}"
 [[ -e "$GH_TRACE.broken" ]] && exit 1
+[[ -e "$GH_TRACE.hangs" ]] && sleep 30
 filter=.
 while (( $# > 0 )); do
   if [[ "$1" == --jq ]]; then filter="$2"; fi
@@ -580,7 +581,7 @@ done
 jq -r "$filter" "$GH_TRACE.prs"
 STUB
   echo '[]' > "$work/gh-called.prs"
-  git init -q --bare "$work/origin.git"
+  git init -q --bare -b main "$work/origin.git"
   git -C "$work" remote add origin "$work/origin.git"
   changelog
   git -C "$work" add CHANGELOG.md
@@ -714,6 +715,28 @@ out="$(due)"
 status=$?
 due_is 2 "Cannot tell"
 
+due_fixture "a default branch that is not main is read from origin"
+git -C "$work" branch -M trunk
+git -C "$work/origin.git" symbolic-ref HEAD refs/heads/trunk
+commit "feat: a new thing"
+git -C "$work" push -q origin trunk --tags
+out="$(due)"
+status=$?
+due_is 0 "Release due: v1.3.0 (minor, since v1.2.3)."
+
+# release.sh asks origin for the tag, so a tag only this clone has must not
+# make the landed release look tagged: the run would open nothing every week.
+due_fixture "a tag only this clone has does not make a landed release tagged"
+commit "feat: a new thing"
+(cd "$work" && scripts/release prepare >/dev/null 2>&1)
+git -C "$work" commit -qam "chore(release): v1.3.0"
+git -C "$work" tag v1.3.0
+commit "feat: later"
+git -C "$work" push -q origin main refs/tags/v1.2.3
+out="$(due)"
+status=$?
+due_is 1 "v1.3.0 has landed and waits for its tag"
+
 due_fixture "due takes no argument"
 publish
 out="$(due v1.2.3)"
@@ -749,6 +772,20 @@ publish
 touch "$work/gh-called.broken"
 precheck
 assert_eq "$?" 0 "precheck status"
+
+# Orca ends a precheck at its own limit and records the run as skipped, so the
+# precheck ends a check that hangs first and starts the run. The bound is cut
+# here so the test does not wait the whole of it.
+due_fixture "the release schedule starts a run when the check hangs"
+commit "feat: a new thing"
+publish
+touch "$work/gh-called.hangs"
+bounded="$(release_job precheck)"
+if [[ "$bounded" == "timeout 45 "* ]]; then pass; else fail "precheck is not bounded inside Orca's 60 seconds: $bounded"; fi
+began=$SECONDS
+(cd "$work" && GH_TRACE="$work/gh-called" sh -c "${bounded/#timeout 45 /timeout 2 }" >/dev/null 2>&1)
+assert_eq "$?" 0 "precheck status"
+if (( SECONDS - began < 15 )); then pass; else fail "the precheck waited $((SECONDS - began))s for a gh that hangs"; fi
 
 current="the release schedule's prompt stops at the pull request"
 prompt="$(release_job prompt)"

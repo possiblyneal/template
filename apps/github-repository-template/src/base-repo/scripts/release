@@ -139,17 +139,23 @@ retitle_unreleased() {
 # Whether the release schedule has a pull request to open. A release already
 # landed and not yet tagged, or one whose pull request is open, waits for the
 # Operator, and a repository with no changelog has no file for a pull request
-# to carry. A failed fetch or gh is not an answer: 2, never 1.
+# to carry. A failed fetch or gh is not an answer: 2, never 1. Nothing here is
+# bounded: the schedule's precheck runs it under timeout, inside Orca's limit.
 due() {
   if (( $# != 0 )); then
     echo "Usage: scripts/release due" >&2
     exit 2
   fi
 
-  local ref branch=main landed open
-  if ref="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)"; then
-    branch="${ref#origin/}"
+  # Origin names its default branch and its tags itself: this clone's record of
+  # either can be missing, stale or its own, and /ship release reads origin.
+  local head branch landed tagged=0 open
+  if ! head="$(GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD 2>/dev/null)" ||
+    [[ ! "$head" =~ ^ref:\ refs/heads/([^[:space:]]+)[[:space:]]+HEAD ]]; then
+    echo "Cannot tell: origin did not name its default branch." >&2
+    exit 2
   fi
+  branch="${BASH_REMATCH[1]}"
   if ! GIT_TERMINAL_PROMPT=0 git fetch --quiet --tags origin \
     "+refs/heads/$branch:refs/remotes/origin/$branch" >/dev/null 2>&1; then
     echo "Cannot tell: fetching $branch and its tags from origin failed." >&2
@@ -167,9 +173,19 @@ due() {
   fi
   landed="$(git show "origin/$branch:CHANGELOG.md" |
     sed -nE 's/^## \[([0-9]+\.[0-9]+\.[0-9]+)\].*/\1/p' | sed -n 1p)"
-  if [[ -n "$landed" ]] && ! git rev-parse -q --verify "refs/tags/v$landed" >/dev/null; then
-    echo "No release pull request to open: v$landed has landed and waits for its tag."
-    exit 1
+  if [[ -n "$landed" ]]; then
+    GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code origin "refs/tags/v$landed" >/dev/null 2>&1 || tagged=$?
+    case "$tagged" in
+      0) ;;
+      2)
+        echo "No release pull request to open: v$landed has landed and waits for its tag."
+        exit 1
+        ;;
+      *)
+        echo "Cannot tell: origin's tags could not be read." >&2
+        exit 2
+        ;;
+    esac
   fi
   if ! open="$(gh pr list --state open --limit 1000 --json headRefName \
     --jq '[.[] | select(.headRefName | startswith("release/v"))] | length' 2>/dev/null)" ||

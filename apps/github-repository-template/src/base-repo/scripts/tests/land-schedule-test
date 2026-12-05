@@ -5,7 +5,7 @@
 # requests from a file through the --jq filter the precheck passes. Covers no
 # pull request, a Dependabot one, a template update's branch, one a person
 # wrote, a bot that only resembles Dependabot, a branch name carrying quotes
-# and spaces, and a gh that fails or prints nothing. Also holds the job's
+# and spaces, and a gh that fails, prints nothing or hangs. Also holds the job's
 # prompt to the scheduled scope and its trigger to the day after Dependabot's.
 set -uo pipefail
 
@@ -26,6 +26,7 @@ fixture() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_STATE/calls"
 [[ -e "$GH_STATE/broken" ]] && exit 1
+[[ -e "$GH_STATE/hangs" ]] && sleep 30
 filter=.
 while (( $# > 0 )); do
   if [[ "$1" == --jq ]]; then filter="$2"; fi
@@ -88,6 +89,21 @@ starts 1
 fixture "a gh that prints nothing starts a run"
 : > "$work/gh/prs.json"
 starts 1
+
+# Orca ends a precheck at its own limit and records the run as skipped, so the
+# precheck ends a gh that hangs first. The bound is cut here so the test does
+# not wait the whole of it.
+fixture "a gh that hangs starts a run"
+touch "$work/gh/hangs"
+bounded="$(land_job precheck)"
+if [[ "$bounded" == "! timeout 45 gh "* ]]; then pass; else fail "precheck is not bounded inside Orca's 60 seconds: $bounded"; fi
+began=$SECONDS
+if (cd "$work" && GH_STATE="$work/gh" sh -c "${bounded/#! timeout 45 /! timeout 2 }" >/dev/null 2>&1); then
+  pass
+else
+  fail "the precheck did not start the run"
+fi
+if (( SECONDS - began < 15 )); then pass; else fail "the precheck waited $((SECONDS - began))s for a gh that hangs"; fi
 
 current="the land job runs the scheduled scope the day after Dependabot"
 prompt="$(land_job prompt)"
