@@ -15,7 +15,7 @@
     {
       "name": "release",
       "trigger": "FREQ=WEEKLY;BYDAY=WE;BYHOUR=9;BYMINUTE=0",
-      "prompt": "This is the scheduled run `release`. Run `/ship release --scheduled`. If it opens the release pull request, add the line \"Opened by the scheduled run `release`.\" to that pull request's body with `gh pr edit`. Report the version and the pull request, or why none was opened. Push no tag.",
+      "prompt": "This is the scheduled run `release`. Run `/ship release --scheduled`. If it opens the release pull request, add the line \"Opened by the scheduled run `release`.\" to that pull request's body: write the new body to a file and send it with `gh api -X PATCH repos/{owner}/{repo}/issues/<number> -F body=@<file>`, because `gh pr edit --body` can report a deprecation and change nothing. Report the version and the pull request, or why none was opened. Push no tag.",
       "precheck": "scripts/release due; [ $? -ne 1 ]"
     }
   ]
