@@ -17,6 +17,12 @@
       "trigger": "FREQ=WEEKLY;BYDAY=WE;BYHOUR=9;BYMINUTE=0",
       "prompt": "This is the scheduled run `release`. Run `/ship release --scheduled`. If it opens the release pull request, add the line \"Opened by the scheduled run `release`.\" to that pull request's body: write the new body to a file and send it with `gh api -X PATCH repos/{owner}/{repo}/issues/<number> -F body=@<file>`, because `gh pr edit --body` can report a deprecation and change nothing. Report the version and the pull request, or why none was opened. Push no tag.",
       "precheck": "timeout 45 scripts/release due; [ $? -ne 1 ]"
+    },
+    {
+      "name": "template-update",
+      "trigger": "FREQ=WEEKLY;BYDAY=TH;BYHOUR=9;BYMINUTE=0",
+      "prompt": "This is the scheduled run `template-update`. Run `/repo-builder` to update every eligible generated repository to this template's `main`, following the Unattended section of `references/update.md` with `--schedule template-update`. Open and review a pull request in each `ready` destination and keep one issue in each that is not. Merge nothing. Change no hosted setting. Report each destination's pull request or issue.",
+      "precheck": "timeout 45 python3 apps/repo-builder/src/scripts/update.py due --template-repo . >/dev/null; [ $? -ne 1 ]"
     }
   ]
 }
